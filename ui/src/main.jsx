@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { request, ms, short } from "./client";
+import { decodeIndex } from "./indexWire";
 import Topology from "./Topology";
 import { Chart } from "./Visuals";
 import Trace from "./Trace";
@@ -76,7 +77,8 @@ function App() {
     B(null);
     H("");
     if (id)
-      request("jobs/" + id + "/index")
+      request("jobs/" + id + "/index?format=compact-v1")
+        .then(decodeIndex)
         .then((x) => {
           if (live) {
             X(x);

@@ -282,7 +282,7 @@ func (a *App) dataset(ctx context.Context, j Job, progress func(int, int)) error
 	if e := writeNeighbors(dir, index.Edges); e != nil {
 		return e
 	}
-	return store.Write(filepath.Join(dir, "index.json"), index)
+	return writeIndex(dir, index)
 }
 
 type Row struct {

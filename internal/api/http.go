@@ -239,6 +239,10 @@ func (a *App) Handler() http.Handler {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
+			if route == "index" && r.URL.Query().Get("format") == "compact-v1" {
+				serveCompactIndex(w, r, a.dir(j.ID))
+				return
+			}
 			http.ServeFile(w, r, filepath.Join(a.dir(j.ID), file))
 		})
 	}

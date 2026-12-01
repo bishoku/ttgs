@@ -1,3 +1,4 @@
+import { decodeIndex } from "../ui/src/indexWire.js";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -92,7 +93,8 @@ try {
   let [page] = await browser.pages();
   report.ui_index_requests = 0;
   const countIndexRequest = (request) => {
-    if (request.url().endsWith("/index")) report.ui_index_requests++;
+    if (new URL(request.url()).pathname.endsWith("/index"))
+      report.ui_index_requests++;
   };
   page.on("request", countIndexRequest);
   const pageErrors = [];
@@ -302,6 +304,10 @@ try {
     await page.goto(url + "/health");
   }
   phase = mode + "_index_requests";
+  await page.addScriptTag({
+    content: "globalThis.decodeBenchmarkIndex = " + decodeIndex.toString(),
+  });
+  report.index_format = "compact-v1";
   const apiTimer = setInterval(memory, 200);
   try {
     report.api = await page.evaluate(async () => {
@@ -309,9 +315,9 @@ try {
       for (let i = 0; i < 100; i++) {
         const start = performance.now();
         const response = await fetch(
-          "/api/jobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/index",
+          "/api/jobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/index?format=compact-v1",
         );
-        const index = await response.json();
+        const index = globalThis.decodeBenchmarkIndex(await response.json());
         if (!response.ok || index.Edges.length !== 50000)
           throw Error("Invalid benchmark index");
         samples.push(performance.now() - start);

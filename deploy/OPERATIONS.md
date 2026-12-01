@@ -79,3 +79,7 @@ NODE_PATH="$bench_tools/node_modules" node scripts/browser-benchmark.mjs \
 JSON çıktısında açılış süreleri, 100 seçim, komşuluk ve index süreleri, iki görünümün FPS örnekleri ve aşama bazında renderer RSS bulunur. Bellek 200 ms aralıkla örneklenir. Kısa tepeler örnekler arasına düşebilir, paylaşılan GPU sürecinin belleği ayrı kalır. Makine özellikleri, WebGL durumu ve Chrome sürümü de kaydedilir.
 
 Aynı sekmede grafik ve API yükünü birlikte sınamak için komuta son argüman olarak `combined` verin ve farklı bir çıktı dosyası seçin.
+
+Tarayıcı, tamamlanmış dataset için `index?format=compact-v1` kullanır. Yeni dataset dizininde `index-compact-v1.json` bulunur. Eski snapshot için API bu gösterimi istek sırasında `index.json` üzerinden üretir. Varsayılan `/index` nesne dizisini sunmaya devam eder. Benchmark, her API okumasında kompakt yanıtı JSON olarak çözer ve aynı istemci fonksiyonuyla kenar nesnelerini yeniden oluşturur.
+
+Kompakt gösterimde satır sayısı `Edges.Length` alanındadır. `Source`, `Target` ve `Type`, ortak `Strings` sözlüğündeki konumu; `DurationBuckets`, dokuz elemanlı histogramların `Buckets` sözlüğündeki konumunu taşır. Her sayısal sütun satır sırasına göre bir dizidir; tüm değerleri aynı olan sütun tek sayıyla kodlanır.

@@ -77,6 +77,7 @@ Servis kuralı için `{"Service":"test/shop/orders","Direction":"both","Addition
 | GET /api/jobs/{id}/events | SSE ilerleme |
 | POST /api/jobs/{id}/cancel veya /resume | İptal veya checkpoint’ten devam |
 | GET /api/jobs/{dataset}/index veya /manifest | Katalog, katmanlar, dışlamalar veya snapshot üyeliği |
+| GET /api/jobs/{dataset}/index?format=compact-v1 | Aynı indeksin sütun biçimi. Kenarların sırası ve tüm alanları korunur. |
 | GET /api/jobs/{dataset}/neighbors?service=… | En çok 100 yönlü kenar ve gizlenen sayı |
 | GET /api/jobs/{run}/report | Ağırlıklı dağılımlar, sıralama, kural eşleşmeleri, DB etkisi |
 | GET /api/jobs/{dataset-veya-run}/trace/{trace-id} | Span, DAG, kritik yol, çağıran bağlamı, kural ve slack |

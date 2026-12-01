@@ -4,11 +4,9 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"sort"
 	"time"
 	"ttgs/internal/engine"
-	"ttgs/internal/store"
 	"ttgs/internal/tempo"
 )
 
@@ -42,14 +40,14 @@ func BenchmarkTopology(dir string) error {
 	if e := writeNeighbors(p, edges); e != nil {
 		return e
 	}
-	if e := store.Write(filepath.Join(p, "index.json"), Index{Edges: edges, Endpoints: map[string]map[string]int{}}); e != nil {
+	if e := writeIndex(p, Index{Edges: edges, Endpoints: map[string]map[string]int{}}); e != nil {
 		return e
 	}
 	if e := a.save(Job{ID: id, Kind: "dataset", State: "complete", Engine: Version, Started: time.Now()}); e != nil {
 		return e
 	}
 	h := a.Handler()
-	for _, route := range []string{"index", "neighbors?service=" + node(0)} {
+	for _, route := range []string{"index", "index?format=compact-v1", "neighbors?service=" + node(0)} {
 		samples := []time.Duration{}
 		for i := 0; i < 101; i++ {
 			w := httptest.NewRecorder()
