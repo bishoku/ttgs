@@ -37,6 +37,22 @@ func RankingTraceWithRarePath(i int, rare bool) model.Trace {
 	return makeCase(i, "parallel-db", "/tail", 180)
 }
 
+// SamplingTrace alternates two endpoints with six rare requests per hundred.
+// DB call count distinguishes the paths on /barrier, but is constant on /tail.
+func SamplingTrace(i int) model.Trace {
+	rare := i/2%100 >= 94
+	if i%2 == 0 {
+		if rare {
+			return makeCase(i, "barriers", "/barrier", 330)
+		}
+		return makeCase(i, "parallel-db", "/barrier", 180)
+	}
+	if rare {
+		return makeCase(i, "serial-db", "/tail", 220)
+	}
+	return makeCase(i, "parallel-db-40", "/tail", 180)
+}
+
 func makeCase(i int, c, route string, rootMS int) model.Trace {
 	trace := fmt.Sprintf("%032x", i+1)
 	base := (Epoch + int64(i)) * 1e9
@@ -60,7 +76,7 @@ func makeCase(i int, c, route string, rootMS int) model.Trace {
 	}
 	join := model.A("ttgs.join", "all")
 	switch c {
-	case "serial-db", "barriers", "parallel-db":
+	case "serial-db", "barriers", "parallel-db", "parallel-db-40":
 		p := rpc(0, 1, root, 1, 179)
 		n := 40
 		if c == "parallel-db" {
@@ -68,7 +84,7 @@ func makeCase(i int, c, route string, rootMS int) model.Trace {
 		}
 		for k := 0; k < n; k++ {
 			s := 5 + 4*k
-			if c == "parallel-db" {
+			if c == "parallel-db" || c == "parallel-db-40" {
 				s = 5
 			}
 			if c == "barriers" {

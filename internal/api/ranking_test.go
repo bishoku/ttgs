@@ -2,8 +2,10 @@ package api
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"testing"
 
 	"ttgs/internal/fixture"
@@ -115,5 +117,94 @@ func checkEndpointRanking(t *testing.T, count int, makeTrace func(int) model.Tra
 			t.Fatalf("%s: got %v, want %v", row.Name, change, golden)
 		}
 		t.Logf("%s baseline %v ms, scenario %v ms, individual deltas %v ms", row.Name, b, s, d)
+	}
+}
+
+// Sampling uses the actual dataset selector, manifest and replay API. Each
+// quota sees the very same 200 trace IDs and raw span times.
+func TestSampledPathRanking(t *testing.T) {
+	const count = 200
+	source := &tempo.Source{URL: "http://fixture", Rate: 100000, Client: &http.Client{Transport: localTransport{fixture.TraceHandler(count, fixture.SamplingTrace)}}}
+	app := New(t.TempDir(), "", source, 4)
+	call, wait := workflowRequests(t, app)
+	for _, tc := range []struct {
+		quota, tailN, tailRare int
+		tailP95                float64
+	}{{0, 100, 6, 120}, {1, 1, 0, 3}, {10, 10, 1, 120}, {20, 20, 1, 3}} {
+		t.Run(fmt.Sprintf("quota_%d", tc.quota), func(t *testing.T) {
+			var job struct{ ID string }
+			call("POST", "/api/datasets", tempo.Spec{Start: fixture.Epoch, End: fixture.Epoch + count, Query: "{}", Limit: 201, PerStratum: tc.quota}, 202, &job)
+			wait(job.ID)
+			var manifest tempo.Manifest
+			call("GET", "/api/jobs/"+job.ID+"/manifest", nil, 200, &manifest)
+			if len(manifest.Entries) != count {
+				t.Fatal("incomplete manifest", len(manifest.Entries))
+			}
+			var selected [2][2]int // endpoint, common/rare
+			capCount := func(n int) int {
+				if tc.quota == 0 {
+					return n
+				}
+				return min(n, tc.quota)
+			}
+			for _, entry := range manifest.Entries {
+				if entry.State == "sampled-out" {
+					continue
+				}
+				if entry.State != "ok" {
+					t.Fatal(entry.ID, entry.State)
+				}
+				id, err := strconv.ParseInt(entry.ID, 16, 64)
+				if err != nil || id < 1 || id > count {
+					t.Fatal("unexpected trace ID", entry.ID)
+				}
+				slot := int(id) - 1
+				endpoint := slot % 2
+				rare := 0
+				if slot/2 >= 94 {
+					rare = 1
+				}
+				selected[endpoint][rare]++
+				population := 100
+				if endpoint == 0 {
+					population = []int{94, 6}[rare]
+				}
+				wantWeight := float64(population) / float64(capCount(population))
+				if entry.Weight != wantWeight {
+					t.Fatalf("%s: weight %g, want %g", entry.ID, entry.Weight, wantWeight)
+				}
+			}
+			want := [2][2]int{{capCount(94), capCount(6)}, {tc.tailN - tc.tailRare, tc.tailRare}}
+			if selected != want {
+				t.Fatalf("selected %v, want %v", selected, want)
+			}
+			call("POST", "/api/runs", map[string]any{"Dataset": job.ID, "Scenario": map[string]any{"Rules": []any{map[string]any{"Target": "db/test/shop//orders-main", "AdditionalRTTMS": 3}}}}, 202, &job)
+			wait(job.ID)
+			var report Report
+			call("GET", "/api/jobs/"+job.ID+"/report", nil, 200, &report)
+			first := "/tail"
+			if tc.tailP95 < 24 {
+				first = "/barrier"
+			}
+			if len(report.Endpoints) != 2 || report.Endpoints[0].Name != "test/shop/gateway · "+first {
+				t.Fatalf("unexpected ranking %+v", report.Endpoints)
+			}
+			for _, row := range report.Endpoints {
+				var p95, total float64
+				var n int
+				switch row.Name {
+				case "test/shop/gateway · /barrier":
+					p95, total, n = 24, 94*3+6*24, capCount(94)+capCount(6)
+				case "test/shop/gateway · /tail":
+					p95, total, n = tc.tailP95, 100*(3+117*float64(tc.tailRare)/float64(tc.tailN)), tc.tailN
+				default:
+					t.Fatal(row.Name)
+				}
+				if row.Stats.P95Change != p95 || math.Abs(row.Stats.WeightedTotal-total) > 1e-8 || row.Stats.N != n {
+					t.Fatal(row.Name, row.Stats)
+				}
+			}
+			t.Logf("selected common/rare: barrier %v, tail %v; tail p95 change %g ms, first %s", selected[0], selected[1], tc.tailP95, first)
+		})
 	}
 }
