@@ -19,7 +19,12 @@ func Make(i int) model.Trace {
 // RankingTrace alternates two endpoints over a 40-second cohort. Every tenth
 // request per endpoint uses its rare path (two samples in the upper decile).
 func RankingTrace(i int) model.Trace {
-	rare := i/2%10 == 9
+	return RankingTraceWithRarePath(i, i/2%10 == 9)
+}
+
+// RankingTraceWithRarePath keeps the endpoint and slot identity fixed while
+// allowing a cohort to choose the common or rare path for that request.
+func RankingTraceWithRarePath(i int, rare bool) model.Trace {
 	if i%2 == 0 {
 		if rare {
 			return makeCase(i, "parallel-db", "/steady", 330)
