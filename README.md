@@ -89,7 +89,7 @@ Servis kuralı için `{"Service":"test/shop/orders","Direction":"both","Addition
 go test -race ./...
 go vet ./...
 (cd ui && npm ci && npm run build)
-(cd ui/visuals && npm install && npm run build)
+(cd ui/visuals && npm ci && npm run build)
 docker compose config -q
 ```
 

@@ -8,6 +8,22 @@ import re
 import shutil
 import psycopg
 
+def verified_manifest(directory, tenant, job_id):
+    manifest = json.loads((directory/'manifest.json').read_text())
+    if manifest['job'] != job_id or manifest['tenant'] != tenant or not manifest['parts']:
+        raise ValueError('metadata mismatch')
+    for part in manifest['parts']:
+        with (directory/part['file']).open('rb') as f:
+            if hashlib.file_digest(f, 'sha256').hexdigest() != part['sha256']:
+                raise ValueError(part['file'])
+    return manifest
+
+def verify_registration(conn, manifest):
+    row = conn.execute('select manifest from ttgs_publications where tenant=%s and job_id=%s',
+                       (manifest['tenant'], manifest['job'])).fetchone()
+    if not row or row[0] != manifest:
+        raise ValueError('metadata mismatch')
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('action',choices=['verify','purge'])
@@ -20,14 +36,9 @@ def main():
     root=Path(os.environ.get('DATA_DIR','/data'))/hashlib.sha256((tenant+'\0'+source).encode()).hexdigest()
     with psycopg.connect(os.environ['DATABASE_URL']) as conn:
         if args.action=='verify':
-            directory=root/args.id/'analytics'
-            manifest=json.loads((directory/'manifest.json').read_text())
-            row=conn.execute('select manifest from ttgs_publications where tenant=%s and job_id=%s',(tenant,args.id)).fetchone()
-            if not row or row[0]!=manifest:raise ValueError('metadata mismatch')
-            for part in manifest['parts']:
-                with (directory/part['file']).open('rb') as f:
-                    if hashlib.file_digest(f,'sha256').hexdigest()!=part['sha256']:raise ValueError(part['file'])
-            print('verified',args.id,len(manifest['parts']),'parts')
+            manifest = verified_manifest(root/args.id/'analytics', tenant, args.id)
+            verify_registration(conn, manifest)
+            print('verified', args.id, len(manifest['parts']), 'parts')
             return
         job=root/args.id/'job.json'
         if not job.is_file() or json.loads(job.read_text())['Kind']!='dataset':raise ValueError('dataset required')

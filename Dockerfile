@@ -5,7 +5,7 @@ RUN npm ci --no-audit --no-fund
 COPY ui ./
 RUN npm run build
 WORKDIR /build/visuals
-RUN npm install --no-audit --no-fund && npm run build
+RUN npm ci --no-audit --no-fund && npm run build
 
 FROM golang:1.25-bookworm AS go
 WORKDIR /src

@@ -1,4 +1,4 @@
-"""Check a running TTGS deployment using the bundled mock Tempo pilot."""
+"""Check the bundled pilot through a running TTGS deployment and its Tempo source."""
 import argparse
 import json
 import time
@@ -30,8 +30,16 @@ def main():
     rep=api('jobs/'+run+'/report')
     results={e['Name'].removeprefix('test/shop/gateway · '):e['Stats']['P95Change'] for e in rep['Endpoints']}
     expected={'/serial-db':120,'/barriers':24,'/parallel-db':3,'/control':0}
-    if rep['Overall']['N']!=11 or any(results.get(k)!=v for k,v in expected.items()):
-        raise RuntimeError(f'unexpected mock cohort or replay: {results}')
-    t=api('jobs/'+run+'/trace/'+rep['Overall']['Example'])
-    print(json.dumps({'dataset':ds,'run':run,'eligible':rep['Overall']['N'],'endpoint_p95_change_ms':expected,'example':t['trace']['Record']['Trace']}))
+    eligible = rep['Overall']['N']
+    excluded = rep['Excluded']
+    # Tempo search can include boundary candidates outside the half-open cohort.
+    in_window_exclusions = {k: v for k, v in excluded.items() if k != 'out-of-range'}
+    if eligible != 11 or in_window_exclusions != {'orphan': 1} or any(results.get(k) != v for k, v in expected.items()):
+        raise RuntimeError(f'unexpected pilot results: eligible={eligible}, excluded={excluded}, endpoints={results}')
+    example = rep['Overall']['Example']
+    detail = api('jobs/'+run+'/trace/'+example)
+    if detail['trace']['Record']['Trace'] != example:
+        raise RuntimeError('trace detail does not match the report example')
+    print(json.dumps({'dataset': ds, 'run': run, 'eligible': eligible, 'excluded': excluded,
+                      'endpoint_p95_change_ms': {k: results[k] for k in expected}, 'example': example}))
 if __name__=='__main__':main()

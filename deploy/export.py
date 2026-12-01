@@ -128,10 +128,12 @@ def parquet(folder,job):
         pending.replace(manifest_path)
         return manifest
 
-def register(folder,job,manifest):
+def register(folder,job):
     import psycopg
+    from admin import verified_manifest, verify_registration
     from psycopg.types.json import Jsonb
     payload=load(folder/('summary.json' if job['Kind']=='run' else 'index.json'))
+    manifest=verified_manifest(folder/'analytics', job['Tenant'], job['ID'])
     with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as conn:
         # Serialize first-time schema creation across the two job workers.
         conn.execute("select pg_advisory_xact_lock(84712251)")
@@ -143,8 +145,10 @@ def register(folder,job,manifest):
             on conflict(tenant,job_id) do update set manifest=excluded.manifest,report=excluded.report""",
             (job['Tenant'],job['ID'],job['Dataset'] or job['ID'],job['Kind'],job['Engine'],job['Started'],
              Jsonb(job['Spec'] if job['Kind']=='dataset' else job['Scenario']),Jsonb(manifest),Jsonb(payload)))
+        verify_registration(conn, manifest)
 
 if __name__=='__main__':
     folder=Path(sys.argv[1]).resolve()
     job=load(folder/'job.json')
-    register(folder,job,parquet(folder,job))
+    parquet(folder,job)
+    register(folder,job)
