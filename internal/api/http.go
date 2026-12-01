@@ -136,6 +136,7 @@ func (a *App) trace(r *http.Request) (any, error) {
 		}
 		o := engine.Simulate(x.Record, x.DAG, rules)
 		out["outcome"] = o
+		out["pathImpact"] = engine.ExplainPathImpact(x.DAG, o)
 		out["contexts"] = engine.Contexts(x.Record, x.DAG, o)
 	}
 	return out, nil

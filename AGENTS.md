@@ -1,5 +1,6 @@
 # TTGS çalışma standardı
 
+- Geliştirme önceliği ek RTT’nin uçtan uca gecikmeye etkisi, kritik yolun hangi çağrılardan geçtiği ve senaryoda nasıl değiştiğidir. Ekran performansı için mevcut düzey yeterli kabul edilir.
 - Birim nanosaniye, aralık UTC [başlangıç, bitiş). API sunumu ayrıca ms kullanabilir.
 - Mock Tempo ve motor için aynı deterministik fixture kullanılır. Yeni nedensellik kuralları için sayısal golden örnek eklenir.
 - Faz tamamlanırken Go testlerini, ilgili kabul kontrollerini ve varsa frontend build'i çalıştır. Sonucu ve açık kapıları reports altında kaydet, sonra commit oluştur.

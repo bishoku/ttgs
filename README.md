@@ -84,6 +84,12 @@ Servis kuralı için `{"Service":"test/shop/orders","Direction":"both","Addition
 | GET /api/compare?a=…&b=… | Aynı snapshot, motor ve kohortla A/B |
 | GET /metrics veya /health | Prometheus metrikleri veya canlılık |
 
+### Bir trace’te RTT etkisini okuma
+
+`GET /api/jobs/{run}/trace/{trace-id}` uygun trace için `pathImpact` döndürür. Tüm süreler nanosaniyedir. `MatchedRTTNS` kuralların eşleştiği çağrılara eklenen RTT toplamıdır. `PathAddedNS` bunun seçilmiş senaryo yolundaki kısmıdır. `PathHeadroomNS`, o yolun müdahaleden önce en uzun yoldan ne kadar kısa olduğunu verir. Kök süre artışı tam olarak `PathAddedNS - PathHeadroomNS` kadardır.
+
+`Contributions` seçilen yolun ek süresini invocation ve kural bazında gösterir. Aynı RPC’nin istek ve yanıt payları birlikte sayılır. `PathChanged` kararlı seçimle izlenen yolun değiştiğini, `ScenarioHasTies` ise birden fazla yolun aynı yanıt süresini verdiğini belirtir. Örneğin 10 ms kısa kalan dala +10 ms uygulanırsa iki yol eşitlenir ve kök süre sabit kalır. +30 ms uygulanırsa dal öne geçer ve kök gecikmesi 20 ms artar.
+
 ## Geliştirme ve doğrulama
 
 ```sh

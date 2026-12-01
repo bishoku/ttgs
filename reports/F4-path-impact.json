@@ -1,0 +1,846 @@
+[
+  {
+    "profile": "mock",
+    "dataset": "cfe88cce13a60b2b6405838d2c2e0643",
+    "cases": [
+      {
+        "endpoint": "serial-db",
+        "rtt_ms": 3,
+        "run": "a387b9707024c0b82a59fdf5a631c6b4",
+        "trace": "00000000000000000000000000000001",
+        "baseline_ns": 180000000,
+        "scenario_ns": 300000000,
+        "RootDeltaNS": 120000000,
+        "MatchedRTTNS": 120000000,
+        "PathAddedNS": 120000000,
+        "PathHeadroomNS": 0,
+        "PathChanged": false,
+        "BaselineHasTies": false,
+        "ScenarioHasTies": false,
+        "Contributions": [
+          {
+            "Invocation": "0000000000000004",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000005",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000006",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000007",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000008",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000009",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000000a",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000000b",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000000c",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000000d",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000000e",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000000f",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000010",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000011",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000012",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000013",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000014",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000015",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000016",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000017",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000018",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000019",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000001a",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000001b",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000001c",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000001d",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000001e",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000001f",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000020",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000021",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000022",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000023",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000024",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000025",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000026",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000027",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000028",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000029",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000002a",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000002b",
+            "Rule": 0,
+            "AddedNS": 3000000
+          }
+        ]
+      },
+      {
+        "endpoint": "parallel-db",
+        "rtt_ms": 3,
+        "run": "a387b9707024c0b82a59fdf5a631c6b4",
+        "trace": "00000000000000000000000000000002",
+        "baseline_ns": 180000000,
+        "scenario_ns": 183000000,
+        "RootDeltaNS": 3000000,
+        "MatchedRTTNS": 30000000,
+        "PathAddedNS": 3000000,
+        "PathHeadroomNS": 0,
+        "PathChanged": false,
+        "BaselineHasTies": true,
+        "ScenarioHasTies": true,
+        "Contributions": [
+          {
+            "Invocation": "0000000000000004",
+            "Rule": 0,
+            "AddedNS": 3000000
+          }
+        ]
+      },
+      {
+        "endpoint": "barriers",
+        "rtt_ms": 3,
+        "run": "a387b9707024c0b82a59fdf5a631c6b4",
+        "trace": "00000000000000000000000000000003",
+        "baseline_ns": 180000000,
+        "scenario_ns": 204000000,
+        "RootDeltaNS": 24000000,
+        "MatchedRTTNS": 120000000,
+        "PathAddedNS": 24000000,
+        "PathHeadroomNS": 0,
+        "PathChanged": false,
+        "BaselineHasTies": true,
+        "ScenarioHasTies": true,
+        "Contributions": [
+          {
+            "Invocation": "0000000000000004",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000009",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000000e",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000013",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000018",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000001d",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000022",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000027",
+            "Rule": 0,
+            "AddedNS": 3000000
+          }
+        ]
+      },
+      {
+        "endpoint": "slack10",
+        "rtt_ms": 9.999999,
+        "run": "545e63e3c1397ab571310f7878fc0538",
+        "trace": "00000000000000000000000000000009",
+        "baseline_ns": 180000000,
+        "scenario_ns": 180000000,
+        "RootDeltaNS": 0,
+        "MatchedRTTNS": 9999999,
+        "PathAddedNS": 0,
+        "PathHeadroomNS": 0,
+        "PathChanged": false,
+        "BaselineHasTies": false,
+        "ScenarioHasTies": false,
+        "Contributions": []
+      },
+      {
+        "endpoint": "slack10",
+        "rtt_ms": 10,
+        "run": "f0bd80562b57f7d6772ad3691851c588",
+        "trace": "00000000000000000000000000000009",
+        "baseline_ns": 180000000,
+        "scenario_ns": 180000000,
+        "RootDeltaNS": 0,
+        "MatchedRTTNS": 10000000,
+        "PathAddedNS": 10000000,
+        "PathHeadroomNS": 10000000,
+        "PathChanged": true,
+        "BaselineHasTies": false,
+        "ScenarioHasTies": true,
+        "Contributions": [
+          {
+            "Invocation": "0000000000000002",
+            "Rule": 0,
+            "AddedNS": 10000000
+          }
+        ]
+      },
+      {
+        "endpoint": "slack10",
+        "rtt_ms": 10.000001,
+        "run": "ae72ee3f0c68b48b96ba2549ee520360",
+        "trace": "00000000000000000000000000000009",
+        "baseline_ns": 180000000,
+        "scenario_ns": 180000001,
+        "RootDeltaNS": 1,
+        "MatchedRTTNS": 10000001,
+        "PathAddedNS": 10000001,
+        "PathHeadroomNS": 10000000,
+        "PathChanged": true,
+        "BaselineHasTies": false,
+        "ScenarioHasTies": false,
+        "Contributions": [
+          {
+            "Invocation": "0000000000000002",
+            "Rule": 0,
+            "AddedNS": 10000001
+          }
+        ]
+      },
+      {
+        "endpoint": "slack10",
+        "rtt_ms": 30,
+        "run": "f890756406768d1f7130aa0aab8c1391",
+        "trace": "00000000000000000000000000000009",
+        "baseline_ns": 180000000,
+        "scenario_ns": 200000000,
+        "RootDeltaNS": 20000000,
+        "MatchedRTTNS": 30000000,
+        "PathAddedNS": 30000000,
+        "PathHeadroomNS": 10000000,
+        "PathChanged": true,
+        "BaselineHasTies": false,
+        "ScenarioHasTies": false,
+        "Contributions": [
+          {
+            "Invocation": "0000000000000002",
+            "Rule": 0,
+            "AddedNS": 30000000
+          }
+        ]
+      },
+      {
+        "endpoint": "slack20",
+        "rtt_ms": 30,
+        "run": "f890756406768d1f7130aa0aab8c1391",
+        "trace": "00000000000000000000000000000008",
+        "baseline_ns": 180000000,
+        "scenario_ns": 190000000,
+        "RootDeltaNS": 10000000,
+        "MatchedRTTNS": 30000000,
+        "PathAddedNS": 30000000,
+        "PathHeadroomNS": 20000000,
+        "PathChanged": true,
+        "BaselineHasTies": false,
+        "ScenarioHasTies": false,
+        "Contributions": [
+          {
+            "Invocation": "0000000000000002",
+            "Rule": 0,
+            "AddedNS": 30000000
+          }
+        ]
+      },
+      {
+        "endpoint": "detached",
+        "rtt_ms": 30,
+        "run": "de76e7bd8ba12ee17b316f726ef3037b",
+        "trace": "0000000000000000000000000000000a",
+        "baseline_ns": 180000000,
+        "scenario_ns": 180000000,
+        "RootDeltaNS": 0,
+        "MatchedRTTNS": 30000000,
+        "PathAddedNS": 0,
+        "PathHeadroomNS": 0,
+        "PathChanged": false,
+        "BaselineHasTies": false,
+        "ScenarioHasTies": false,
+        "Contributions": []
+      }
+    ]
+  },
+  {
+    "profile": "local-tempo",
+    "dataset": "20bbad4175e64f5b7a5fb64396dd5679",
+    "cases": [
+      {
+        "endpoint": "serial-db",
+        "rtt_ms": 3,
+        "run": "1abeca0399bf4ba4065e76570cb62476",
+        "trace": "894cbcb7b5387526ed7b53302f2be1bf",
+        "baseline_ns": 180000000,
+        "scenario_ns": 300000000,
+        "RootDeltaNS": 120000000,
+        "MatchedRTTNS": 120000000,
+        "PathAddedNS": 120000000,
+        "PathHeadroomNS": 0,
+        "PathChanged": false,
+        "BaselineHasTies": false,
+        "ScenarioHasTies": false,
+        "Contributions": [
+          {
+            "Invocation": "0000000000000004",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000005",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000006",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000007",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000008",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000009",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000000a",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000000b",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000000c",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000000d",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000000e",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000000f",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000010",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000011",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000012",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000013",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000014",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000015",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000016",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000017",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000018",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000019",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000001a",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000001b",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000001c",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000001d",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000001e",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000001f",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000020",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000021",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000022",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000023",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000024",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000025",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000026",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000027",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000028",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000029",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000002a",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000002b",
+            "Rule": 0,
+            "AddedNS": 3000000
+          }
+        ]
+      },
+      {
+        "endpoint": "parallel-db",
+        "rtt_ms": 3,
+        "run": "1abeca0399bf4ba4065e76570cb62476",
+        "trace": "f8582fcd7c38d2aca2b1d695dd7a543a",
+        "baseline_ns": 180000000,
+        "scenario_ns": 183000000,
+        "RootDeltaNS": 3000000,
+        "MatchedRTTNS": 30000000,
+        "PathAddedNS": 3000000,
+        "PathHeadroomNS": 0,
+        "PathChanged": false,
+        "BaselineHasTies": true,
+        "ScenarioHasTies": true,
+        "Contributions": [
+          {
+            "Invocation": "0000000000000004",
+            "Rule": 0,
+            "AddedNS": 3000000
+          }
+        ]
+      },
+      {
+        "endpoint": "barriers",
+        "rtt_ms": 3,
+        "run": "1abeca0399bf4ba4065e76570cb62476",
+        "trace": "564a75799c54bcf60ed69e6acfc309ce",
+        "baseline_ns": 180000000,
+        "scenario_ns": 204000000,
+        "RootDeltaNS": 24000000,
+        "MatchedRTTNS": 120000000,
+        "PathAddedNS": 24000000,
+        "PathHeadroomNS": 0,
+        "PathChanged": false,
+        "BaselineHasTies": true,
+        "ScenarioHasTies": true,
+        "Contributions": [
+          {
+            "Invocation": "0000000000000004",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000009",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000000e",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000013",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000018",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "000000000000001d",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000022",
+            "Rule": 0,
+            "AddedNS": 3000000
+          },
+          {
+            "Invocation": "0000000000000027",
+            "Rule": 0,
+            "AddedNS": 3000000
+          }
+        ]
+      },
+      {
+        "endpoint": "slack10",
+        "rtt_ms": 9.999999,
+        "run": "9a646435d3fffabaf8287a8654927741",
+        "trace": "adf7565fa66ca41368e644e17902ea8d",
+        "baseline_ns": 180000000,
+        "scenario_ns": 180000000,
+        "RootDeltaNS": 0,
+        "MatchedRTTNS": 9999999,
+        "PathAddedNS": 0,
+        "PathHeadroomNS": 0,
+        "PathChanged": false,
+        "BaselineHasTies": false,
+        "ScenarioHasTies": false,
+        "Contributions": []
+      },
+      {
+        "endpoint": "slack10",
+        "rtt_ms": 10,
+        "run": "0c3f4c7c68ce2f032580494fc0fc8c5c",
+        "trace": "adf7565fa66ca41368e644e17902ea8d",
+        "baseline_ns": 180000000,
+        "scenario_ns": 180000000,
+        "RootDeltaNS": 0,
+        "MatchedRTTNS": 10000000,
+        "PathAddedNS": 10000000,
+        "PathHeadroomNS": 10000000,
+        "PathChanged": true,
+        "BaselineHasTies": false,
+        "ScenarioHasTies": true,
+        "Contributions": [
+          {
+            "Invocation": "0000000000000002",
+            "Rule": 0,
+            "AddedNS": 10000000
+          }
+        ]
+      },
+      {
+        "endpoint": "slack10",
+        "rtt_ms": 10.000001,
+        "run": "736629ff8c8c2b644e092383a4967e20",
+        "trace": "adf7565fa66ca41368e644e17902ea8d",
+        "baseline_ns": 180000000,
+        "scenario_ns": 180000001,
+        "RootDeltaNS": 1,
+        "MatchedRTTNS": 10000001,
+        "PathAddedNS": 10000001,
+        "PathHeadroomNS": 10000000,
+        "PathChanged": true,
+        "BaselineHasTies": false,
+        "ScenarioHasTies": false,
+        "Contributions": [
+          {
+            "Invocation": "0000000000000002",
+            "Rule": 0,
+            "AddedNS": 10000001
+          }
+        ]
+      },
+      {
+        "endpoint": "slack10",
+        "rtt_ms": 30,
+        "run": "e730d32de752103208740bb2768c5bd5",
+        "trace": "adf7565fa66ca41368e644e17902ea8d",
+        "baseline_ns": 180000000,
+        "scenario_ns": 200000000,
+        "RootDeltaNS": 20000000,
+        "MatchedRTTNS": 30000000,
+        "PathAddedNS": 30000000,
+        "PathHeadroomNS": 10000000,
+        "PathChanged": true,
+        "BaselineHasTies": false,
+        "ScenarioHasTies": false,
+        "Contributions": [
+          {
+            "Invocation": "0000000000000002",
+            "Rule": 0,
+            "AddedNS": 30000000
+          }
+        ]
+      },
+      {
+        "endpoint": "slack20",
+        "rtt_ms": 30,
+        "run": "e730d32de752103208740bb2768c5bd5",
+        "trace": "e725ea557c5696ed01878e9c93993099",
+        "baseline_ns": 180000000,
+        "scenario_ns": 190000000,
+        "RootDeltaNS": 10000000,
+        "MatchedRTTNS": 30000000,
+        "PathAddedNS": 30000000,
+        "PathHeadroomNS": 20000000,
+        "PathChanged": true,
+        "BaselineHasTies": false,
+        "ScenarioHasTies": false,
+        "Contributions": [
+          {
+            "Invocation": "0000000000000002",
+            "Rule": 0,
+            "AddedNS": 30000000
+          }
+        ]
+      },
+      {
+        "endpoint": "detached",
+        "rtt_ms": 30,
+        "run": "94588da510ada9fb18b6822901a65303",
+        "trace": "958bcc99adfe545bfb6d80272d2bccc9",
+        "baseline_ns": 180000000,
+        "scenario_ns": 180000000,
+        "RootDeltaNS": 0,
+        "MatchedRTTNS": 30000000,
+        "PathAddedNS": 0,
+        "PathHeadroomNS": 0,
+        "PathChanged": false,
+        "BaselineHasTies": false,
+        "ScenarioHasTies": false,
+        "Contributions": []
+      }
+    ]
+  }
+]

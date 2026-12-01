@@ -106,7 +106,14 @@ func TestPilotWorkflow(t *testing.T) {
 				t.Fatal("missing endpoint", expected)
 			}
 		}
-		call("GET", "/api/jobs/"+id+"/trace/"+rep.Overall.Example, nil, 200, nil)
+		var detail struct {
+			PathImpact *struct{ RootDeltaNS, PathAddedNS, PathHeadroomNS int64 }
+		}
+		call("GET", "/api/jobs/"+id+"/trace/"+rep.Overall.Example, nil, 200, &detail)
+		impact := detail.PathImpact
+		if impact == nil || impact.RootDeltaNS != impact.PathAddedNS-impact.PathHeadroomNS {
+			t.Fatal("missing or inconsistent path impact", impact)
+		}
 	}
 	call("GET", "/api/compare?a="+ids[0]+"&b="+ids[1], nil, 200, nil)
 	r := httptest.NewRequest("GET", "/api/jobs", nil)

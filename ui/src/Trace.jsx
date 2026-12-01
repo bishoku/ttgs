@@ -1,9 +1,14 @@
 import React, { useState } from "react";
 import { DagPlot } from "./Visuals";
 import { ms, short } from "./client";
+const latency = (ns) =>
+  ns > 0 && ns < 1e6
+    ? ns.toLocaleString("tr-TR") + " ns"
+    : (ns / 1e6).toLocaleString("tr-TR", { maximumFractionDigits: 6 }) + " ms";
 export default function Trace({ data, onClose }) {
   const { Record: r, DAG: d } = data.trace,
-    o = data.outcome;
+    o = data.outcome,
+    impact = data.pathImpact;
   const [selected, select] = useState(r.Root);
   const spans = Object.values(r.Spans).sort(
     (a, b) => a.Start - b.Start || a.ID.localeCompare(b.ID),
@@ -24,6 +29,16 @@ export default function Trace({ data, onClose }) {
           ? ms(o.Baseline.NS / 1e6) + " → " + ms(o.Simulated.NS / 1e6) + " ms"
           : "Dışlama · " + d.Reason}
       </p>
+      {impact?.MatchedRTTNS > 0 && (
+        <p>
+          Eşleşen çağrılara toplam {latency(impact.MatchedRTTNS)} eklendi.
+          Seçilen senaryo yolunda ek süre {latency(impact.PathAddedNS)},
+          bu yolun başlangıçtaki süre farkı {latency(impact.PathHeadroomNS)}.
+          Kök gecikmesindeki artış {latency(impact.RootDeltaNS)}.
+          {impact.PathChanged && " Seçilen kritik yol değişti."}
+          {impact.ScenarioHasTies && " Senaryoda eşit süreli kritik yollar var."}
+        </p>
+      )}
       <h3>Waterfall</h3>
       <div className="scroll waterfall">
         {spans.map((s) => (
