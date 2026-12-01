@@ -1,0 +1,619 @@
+{
+  "dataset": "df15e8d13b35eaad48a4b29a44fe7eac",
+  "reference": "testdata/pilot-traces.ndjson.gz",
+  "coverage": {
+    "test/shop/gateway \u00b7 /barriers": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /control": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /detached": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /fanout": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /missing": {
+      "orphan": 1
+    },
+    "test/shop/gateway \u00b7 /nested": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /pair": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /parallel-db": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /serial-db": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /serial-rpc": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /slack10": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /slack20": {
+      "eligible": 1
+    }
+  },
+  "runs": [
+    {
+      "run": "d7be1b9a2be2d784c8b0a1c9a612b098",
+      "additional_rtt_ms": 0,
+      "endpoints": {
+        "/serial-db": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [
+            "db/test/shop//orders-main"
+          ],
+          "root_delta_ns": 0,
+          "critical_call_count": 40
+        },
+        "/parallel-db": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": true,
+          "critical_targets": [
+            "db/test/shop//orders-main"
+          ],
+          "root_delta_ns": 0,
+          "critical_call_count": 1
+        },
+        "/barriers": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": true,
+          "critical_targets": [
+            "db/test/shop//orders-main"
+          ],
+          "root_delta_ns": 0,
+          "critical_call_count": 8
+        },
+        "/serial-rpc": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/catalog",
+            "test/shop/payment",
+            "test/shop/ledger"
+          ],
+          "root_delta_ns": 0,
+          "critical_call_count": 3
+        },
+        "/fanout": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": true,
+          "critical_targets": [
+            "test/shop/catalog"
+          ],
+          "root_delta_ns": 0,
+          "critical_call_count": 1
+        },
+        "/nested": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/risk",
+            "test/shop/identity"
+          ],
+          "root_delta_ns": 0,
+          "critical_call_count": 2
+        },
+        "/pair": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/stock"
+          ],
+          "root_delta_ns": 0,
+          "critical_call_count": 1
+        },
+        "/slack20": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/shipping"
+          ],
+          "root_delta_ns": 0,
+          "critical_call_count": 1
+        },
+        "/slack10": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/shipping"
+          ],
+          "root_delta_ns": 0,
+          "critical_call_count": 1
+        },
+        "/detached": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [],
+          "root_delta_ns": 0,
+          "critical_call_count": 0
+        },
+        "/control": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [],
+          "root_delta_ns": 0,
+          "critical_call_count": 0
+        }
+      }
+    },
+    {
+      "run": "46893d80f051141648a83f1bb0070f3b",
+      "additional_rtt_ms": 2,
+      "endpoints": {
+        "/serial-db": {
+          "Baseline": 180000000,
+          "Simulated": 260000000,
+          "tied": false,
+          "critical_targets": [
+            "db/test/shop//orders-main"
+          ],
+          "root_delta_ns": 80000000,
+          "critical_call_count": 40
+        },
+        "/parallel-db": {
+          "Baseline": 180000000,
+          "Simulated": 182000000,
+          "tied": true,
+          "critical_targets": [
+            "db/test/shop//orders-main"
+          ],
+          "root_delta_ns": 2000000,
+          "critical_call_count": 1
+        },
+        "/barriers": {
+          "Baseline": 180000000,
+          "Simulated": 196000000,
+          "tied": true,
+          "critical_targets": [
+            "db/test/shop//orders-main"
+          ],
+          "root_delta_ns": 16000000,
+          "critical_call_count": 8
+        },
+        "/serial-rpc": {
+          "Baseline": 180000000,
+          "Simulated": 186000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/catalog",
+            "test/shop/payment",
+            "test/shop/ledger"
+          ],
+          "root_delta_ns": 6000000,
+          "critical_call_count": 3
+        },
+        "/fanout": {
+          "Baseline": 180000000,
+          "Simulated": 182000000,
+          "tied": true,
+          "critical_targets": [
+            "test/shop/catalog"
+          ],
+          "root_delta_ns": 2000000,
+          "critical_call_count": 1
+        },
+        "/nested": {
+          "Baseline": 180000000,
+          "Simulated": 184000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/risk",
+            "test/shop/identity"
+          ],
+          "root_delta_ns": 4000000,
+          "critical_call_count": 2
+        },
+        "/pair": {
+          "Baseline": 180000000,
+          "Simulated": 182000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/stock"
+          ],
+          "root_delta_ns": 2000000,
+          "critical_call_count": 1
+        },
+        "/slack20": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/shipping"
+          ],
+          "root_delta_ns": 0,
+          "critical_call_count": 1
+        },
+        "/slack10": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/shipping"
+          ],
+          "root_delta_ns": 0,
+          "critical_call_count": 1
+        },
+        "/detached": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [],
+          "root_delta_ns": 0,
+          "critical_call_count": 0
+        },
+        "/control": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [],
+          "root_delta_ns": 0,
+          "critical_call_count": 0
+        }
+      }
+    },
+    {
+      "run": "6cb6027c2ae3cf1c8c0bcd7444d06067",
+      "additional_rtt_ms": 5,
+      "endpoints": {
+        "/serial-db": {
+          "Baseline": 180000000,
+          "Simulated": 380000000,
+          "tied": false,
+          "critical_targets": [
+            "db/test/shop//orders-main"
+          ],
+          "root_delta_ns": 200000000,
+          "critical_call_count": 40
+        },
+        "/parallel-db": {
+          "Baseline": 180000000,
+          "Simulated": 185000000,
+          "tied": true,
+          "critical_targets": [
+            "db/test/shop//orders-main"
+          ],
+          "root_delta_ns": 5000000,
+          "critical_call_count": 1
+        },
+        "/barriers": {
+          "Baseline": 180000000,
+          "Simulated": 220000000,
+          "tied": true,
+          "critical_targets": [
+            "db/test/shop//orders-main"
+          ],
+          "root_delta_ns": 40000000,
+          "critical_call_count": 8
+        },
+        "/serial-rpc": {
+          "Baseline": 180000000,
+          "Simulated": 195000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/catalog",
+            "test/shop/payment",
+            "test/shop/ledger"
+          ],
+          "root_delta_ns": 15000000,
+          "critical_call_count": 3
+        },
+        "/fanout": {
+          "Baseline": 180000000,
+          "Simulated": 185000000,
+          "tied": true,
+          "critical_targets": [
+            "test/shop/catalog"
+          ],
+          "root_delta_ns": 5000000,
+          "critical_call_count": 1
+        },
+        "/nested": {
+          "Baseline": 180000000,
+          "Simulated": 190000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/risk",
+            "test/shop/identity"
+          ],
+          "root_delta_ns": 10000000,
+          "critical_call_count": 2
+        },
+        "/pair": {
+          "Baseline": 180000000,
+          "Simulated": 185000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/stock"
+          ],
+          "root_delta_ns": 5000000,
+          "critical_call_count": 1
+        },
+        "/slack20": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/shipping"
+          ],
+          "root_delta_ns": 0,
+          "critical_call_count": 1
+        },
+        "/slack10": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/shipping"
+          ],
+          "root_delta_ns": 0,
+          "critical_call_count": 1
+        },
+        "/detached": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [],
+          "root_delta_ns": 0,
+          "critical_call_count": 0
+        },
+        "/control": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [],
+          "root_delta_ns": 0,
+          "critical_call_count": 0
+        }
+      }
+    },
+    {
+      "run": "2fb9498f4dde78178de03eb5d56dffd9",
+      "additional_rtt_ms": 10,
+      "endpoints": {
+        "/serial-db": {
+          "Baseline": 180000000,
+          "Simulated": 580000000,
+          "tied": false,
+          "critical_targets": [
+            "db/test/shop//orders-main"
+          ],
+          "root_delta_ns": 400000000,
+          "critical_call_count": 40
+        },
+        "/parallel-db": {
+          "Baseline": 180000000,
+          "Simulated": 190000000,
+          "tied": true,
+          "critical_targets": [
+            "db/test/shop//orders-main"
+          ],
+          "root_delta_ns": 10000000,
+          "critical_call_count": 1
+        },
+        "/barriers": {
+          "Baseline": 180000000,
+          "Simulated": 260000000,
+          "tied": true,
+          "critical_targets": [
+            "db/test/shop//orders-main"
+          ],
+          "root_delta_ns": 80000000,
+          "critical_call_count": 8
+        },
+        "/serial-rpc": {
+          "Baseline": 180000000,
+          "Simulated": 210000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/catalog",
+            "test/shop/payment",
+            "test/shop/ledger"
+          ],
+          "root_delta_ns": 30000000,
+          "critical_call_count": 3
+        },
+        "/fanout": {
+          "Baseline": 180000000,
+          "Simulated": 190000000,
+          "tied": true,
+          "critical_targets": [
+            "test/shop/catalog"
+          ],
+          "root_delta_ns": 10000000,
+          "critical_call_count": 1
+        },
+        "/nested": {
+          "Baseline": 180000000,
+          "Simulated": 200000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/risk",
+            "test/shop/identity"
+          ],
+          "root_delta_ns": 20000000,
+          "critical_call_count": 2
+        },
+        "/pair": {
+          "Baseline": 180000000,
+          "Simulated": 190000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/stock"
+          ],
+          "root_delta_ns": 10000000,
+          "critical_call_count": 1
+        },
+        "/slack20": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/shipping"
+          ],
+          "root_delta_ns": 0,
+          "critical_call_count": 1
+        },
+        "/slack10": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": true,
+          "critical_targets": [
+            "test/shop/stock"
+          ],
+          "root_delta_ns": 0,
+          "critical_call_count": 1
+        },
+        "/detached": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [],
+          "root_delta_ns": 0,
+          "critical_call_count": 0
+        },
+        "/control": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [],
+          "root_delta_ns": 0,
+          "critical_call_count": 0
+        }
+      }
+    },
+    {
+      "run": "ff2a386f09451382acaf80d8d755a98b",
+      "additional_rtt_ms": 30,
+      "endpoints": {
+        "/serial-db": {
+          "Baseline": 180000000,
+          "Simulated": 1380000000,
+          "tied": false,
+          "critical_targets": [
+            "db/test/shop//orders-main"
+          ],
+          "root_delta_ns": 1200000000,
+          "critical_call_count": 40
+        },
+        "/parallel-db": {
+          "Baseline": 180000000,
+          "Simulated": 210000000,
+          "tied": true,
+          "critical_targets": [
+            "db/test/shop//orders-main"
+          ],
+          "root_delta_ns": 30000000,
+          "critical_call_count": 1
+        },
+        "/barriers": {
+          "Baseline": 180000000,
+          "Simulated": 420000000,
+          "tied": true,
+          "critical_targets": [
+            "db/test/shop//orders-main"
+          ],
+          "root_delta_ns": 240000000,
+          "critical_call_count": 8
+        },
+        "/serial-rpc": {
+          "Baseline": 180000000,
+          "Simulated": 270000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/catalog",
+            "test/shop/payment",
+            "test/shop/ledger"
+          ],
+          "root_delta_ns": 90000000,
+          "critical_call_count": 3
+        },
+        "/fanout": {
+          "Baseline": 180000000,
+          "Simulated": 210000000,
+          "tied": true,
+          "critical_targets": [
+            "test/shop/catalog"
+          ],
+          "root_delta_ns": 30000000,
+          "critical_call_count": 1
+        },
+        "/nested": {
+          "Baseline": 180000000,
+          "Simulated": 240000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/risk",
+            "test/shop/identity"
+          ],
+          "root_delta_ns": 60000000,
+          "critical_call_count": 2
+        },
+        "/pair": {
+          "Baseline": 180000000,
+          "Simulated": 210000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/stock"
+          ],
+          "root_delta_ns": 30000000,
+          "critical_call_count": 1
+        },
+        "/slack20": {
+          "Baseline": 180000000,
+          "Simulated": 190000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/stock"
+          ],
+          "root_delta_ns": 10000000,
+          "critical_call_count": 1
+        },
+        "/slack10": {
+          "Baseline": 180000000,
+          "Simulated": 200000000,
+          "tied": false,
+          "critical_targets": [
+            "test/shop/stock"
+          ],
+          "root_delta_ns": 20000000,
+          "critical_call_count": 1
+        },
+        "/detached": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [],
+          "root_delta_ns": 0,
+          "critical_call_count": 0
+        },
+        "/control": {
+          "Baseline": 180000000,
+          "Simulated": 180000000,
+          "tied": false,
+          "critical_targets": [],
+          "root_delta_ns": 0,
+          "critical_call_count": 0
+        }
+      }
+    }
+  ]
+}
