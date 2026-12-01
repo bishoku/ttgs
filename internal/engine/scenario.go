@@ -1,0 +1,163 @@
+package engine
+
+import (
+	"fmt"
+	"math"
+	"sort"
+)
+
+type Edge struct {
+	Source, Target, Type              string
+	Count, Errors, Traces, DurationNS int64
+}
+type Network struct {
+	Before, After map[string]string
+	RTT           map[string]map[string]float64
+}
+type Rule struct {
+	Source, Target, Service, Direction string
+	AdditionalRTTMS                    float64
+}
+type Scenario struct {
+	Name    string
+	Rules   []Rule
+	Network *Network
+}
+type Match struct {
+	Rule int
+	NS   int64
+}
+type EdgeKey struct{ Source, Target, Type string }
+
+func Key(c Call) EdgeKey { return EdgeKey{c.Source, c.Target, c.Type} }
+func Catalog(m map[EdgeKey]*Edge, r Record) {
+	seen := map[EdgeKey]bool{}
+	for _, c := range r.Calls {
+		k := Key(c)
+		e := m[k]
+		if e == nil {
+			e = &Edge{Source: c.Source, Target: c.Target, Type: c.Type}
+			m[k] = e
+		}
+		e.Count++
+		if c.Failed {
+			e.Errors++
+		}
+		if !seen[k] {
+			e.Traces++
+			seen[k] = true
+		}
+		e.DurationNS += c.Duration
+	}
+}
+func Edges(m map[EdgeKey]*Edge) []Edge {
+	out := []Edge{}
+	for _, e := range m {
+		out = append(out, *e)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Source != b.Source {
+			return a.Source < b.Source
+		}
+		if a.Target != b.Target {
+			return a.Target < b.Target
+		}
+		return a.Type < b.Type
+	})
+	return out
+}
+func validMS(v float64) bool { return v >= 0 && v <= 86400000 && !math.IsNaN(v) }
+func CompileRules(s Scenario, edges []Edge) (map[EdgeKey]Match, error) {
+	ids := map[string]bool{}
+	for _, e := range edges {
+		ids[e.Source] = true
+		ids[e.Target] = true
+	}
+	for i, r := range s.Rules {
+		if !validMS(r.AdditionalRTTMS) {
+			return nil, fmt.Errorf("rule %d: RTT must be finite milliseconds in [0,86400000]", i)
+		}
+		for _, id := range []string{r.Source, r.Target, r.Service} {
+			if id != "" && !ids[id] {
+				return nil, fmt.Errorf("rule %d: unknown identity %s", i, id)
+			}
+		}
+		if r.Service != "" {
+			if r.Target != "" || r.Source != "" || (r.Direction != "inbound" && r.Direction != "outbound" && r.Direction != "both") {
+				return nil, fmt.Errorf("rule %d: invalid service direction", i)
+			}
+		} else if r.Target == "" || r.Direction != "" {
+			return nil, fmt.Errorf("rule %d: target required", i)
+		}
+	}
+	out := map[EdgeKey]Match{}
+	for _, e := range edges {
+		k := EdgeKey{e.Source, e.Target, e.Type}
+		priority := 0
+		matches := map[int]int{}
+		for i, r := range s.Rules {
+			p := 0
+			switch {
+			case r.Service != "" && e.Type == "rpc":
+				if (r.Service == e.Source && r.Direction != "inbound") || (r.Service == e.Target && r.Direction != "outbound") {
+					p = 1
+				}
+			case r.Target == e.Target:
+				if r.Source == e.Source {
+					p = 2
+				} else if r.Source == "" {
+					p = 1
+				}
+			}
+			if p == 0 {
+				continue
+			}
+			matches[p]++
+			if matches[p] > 1 {
+				return nil, fmt.Errorf("equal priority rules overlap on %s -> %s", e.Source, e.Target)
+			}
+			if p > priority {
+				out[k] = Match{i, int64(math.Round(r.AdditionalRTTMS * 1e6))}
+				priority = p
+			}
+		}
+		if priority == 0 && s.Network != nil {
+			lookup := func(m map[string]string) (float64, bool) {
+				a, b := m[e.Source], m[e.Target]
+				if a == "" || b == "" {
+					return 0, false
+				}
+				v, ok := s.Network.RTT[a][b]
+				return v, ok && validMS(v)
+			}
+			a, ok := lookup(s.Network.Before)
+			b, ok2 := lookup(s.Network.After)
+			if !ok || !ok2 || b < a {
+				return nil, fmt.Errorf("invalid placement or RTT for %s -> %s", e.Source, e.Target)
+			}
+			out[k] = Match{-1, int64(math.Round((b - a) * 1e6))}
+		}
+	}
+	return out, nil
+}
+
+type Outcome struct {
+	Baseline, Simulated Replay
+	Hits                map[int]int
+	Applied             map[string]Match
+}
+
+func Simulate(r Record, d DAG, rules map[EdgeKey]Match) Outcome {
+	o := Outcome{Baseline: d.Replay(nil), Hits: map[int]int{}, Applied: map[string]Match{}}
+	layer := map[string]int64{}
+	for _, c := range r.Calls {
+		if m, ok := rules[Key(c)]; ok {
+			o.Hits[m.Rule]++
+			o.Applied[c.ID] = m
+			layer[c.ID] = m.NS
+		}
+	}
+	o.Simulated = d.Replay(layer)
+	return o
+}

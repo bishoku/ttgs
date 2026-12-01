@@ -1,0 +1,41 @@
+package engine
+
+import (
+	"testing"
+	"ttgs/internal/fixture"
+)
+
+func TestGoldenRTT(t *testing.T) {
+	cases := []struct {
+		i           int
+		typ, target string
+		ms, want    int64
+	}{{0, "db", "", 3, 120}, {1, "db", "", 3, 3}, {2, "db", "", 3, 24}, {3, "rpc", "", 5, 15}, {4, "rpc", "", 5, 5}, {5, "rpc", "", 5, 10}, {6, "rpc", "", 5, 5}, {7, "rpc", "test/shop/stock", 5, 0}, {8, "rpc", "test/shop/stock", 30, 20}, {9, "rpc", "", 5, 0}, {10, "rpc", "", 5, 0}, {0, "db", "", 0, 0}}
+	for _, c := range cases {
+		r := Normalize(fixture.Make(c.i))
+		d := Compile(r)
+		rules := map[EdgeKey]Match{}
+		for _, v := range r.Calls {
+			if v.Type == c.typ && (c.target == "" || v.Target == c.target) {
+				rules[Key(v)] = Match{0, c.ms * 1e6}
+			}
+		}
+		o := Simulate(r, d, rules)
+		if v := o.Simulated.NS - o.Baseline.NS; v != c.want*1e6 {
+			t.Fatal(c, v)
+		}
+	}
+}
+func TestRulePrecedence(t *testing.T) {
+	edges := []Edge{{Source: "a", Target: "b", Type: "db"}}
+	r := Rule{Target: "b", AdditionalRTTMS: 3}
+	s := Scenario{Rules: []Rule{r, {Source: "a", Target: "b", AdditionalRTTMS: 5}}}
+	m, e := CompileRules(s, edges)
+	if e != nil || m[EdgeKey{"a", "b", "db"}].NS != 5e6 {
+		t.Fatal(m, e)
+	}
+	s.Rules = append(s.Rules, r)
+	if _, e = CompileRules(s, edges); e == nil {
+		t.Fatal("overlap")
+	}
+}
