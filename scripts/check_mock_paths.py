@@ -68,13 +68,13 @@ def read_reference(trace):
     return endpoint, (root["traceId"], int(root["endTimeUnixNano"])-int(root["startTimeUnixNano"]), calls, groups)
 
 
-def verify(detail, reference, delay):
+def verify(detail, reference, delays_ns):
     trace_id, observed, calls, groups = reference
     outcome = detail["outcome"]
     nodes = detail["trace"]["DAG"]["Nodes"]
     require(detail["trace"]["Record"]["Trace"] == trace_id, "wrong trace returned")
     result = {}
-    for phase, extra in (("Baseline", 0), ("Simulated", delay)):
+    for phase, additions in (("Baseline", {}), ("Simulated", delays_ns)):
         replay = outcome[phase]
         # Project the chosen path onto the reference calls. The two halves of an RPC
         # have one invocation ID and count once, including for a nested call.
@@ -84,7 +84,7 @@ def verify(detail, reference, delay):
         ties = False
         require(len(chosen) == len(groups), f"{phase}: wrong number of critical calls")
         for selected, group in zip(chosen, groups):
-            finishes = {c["id"]: c["end"] + (extra if c["target"] in TARGETS else 0) for c in group}
+            finishes = {c["id"]: c["end"] + additions.get(c["target"], 0) for c in group}
             latest = max(finishes.values())
             require(finishes.get(selected) == latest, f"{phase}: wrong critical branch")
             ties |= sum(end == latest for end in finishes.values()) > 1
@@ -96,9 +96,9 @@ def verify(detail, reference, delay):
             result["tied"] = ties
             names = {c["id"]: c["target"] for c in calls}
             result["critical_targets"] = list(dict.fromkeys(names[i] for i in chosen))
-    expected_hits = {c["id"] for c in calls if c["target"] in TARGETS}
-    require(set(outcome["Applied"]) == expected_hits, "wrong rule matches")
-    require(detail["pathImpact"]["MatchedRTTNS"] == len(expected_hits)*delay, "wrong total RTT")
+    expected_hits = {c["id"]: delays_ns[c["target"]] for c in calls if c["target"] in delays_ns}
+    require({key: match["NS"] for key, match in outcome["Applied"].items()} == expected_hits, "wrong rule matches")
+    require(detail["pathImpact"]["MatchedRTTNS"] == sum(expected_hits.values()), "wrong total RTT")
     result["root_delta_ns"] = result["Simulated"] - result["Baseline"]
     result["critical_call_count"] = len(groups)
     return result
@@ -107,6 +107,8 @@ def verify(detail, reference, delay):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8080")
+    parser.add_argument("--counterfactual", action="store_true",
+                        help="Replay mixed RTTs, then remove each target rule in isolation")
     args = parser.parse_args()
 
     def api(path, body=None):
@@ -142,14 +144,41 @@ def main():
             "unexpected endpoint coverage")
     require(coverage.get("test/shop/gateway · /missing") == {"orphan":1}, "missing exclusion")
     report = {"dataset":ds,"reference":"testdata/pilot-traces.ndjson.gz","coverage":coverage,"runs":[]}
-    for ms in (0, 2, 5, 10, 30):
-        rules = [{"Target":t,"AdditionalRTTMS":ms} for t in sorted(TARGETS)]
-        run = complete("runs", {"Dataset":ds,"Scenario":{"Name":f"Waterfall +{ms} ms","Rules":rules}})
+    def replay(name, delays_ms):
+        rules = [{"Target": target, "AdditionalRTTMS": ms} for target, ms in sorted(delays_ms.items())]
+        run = complete("runs", {"Dataset": ds, "Scenario": {"Name": name, "Rules": rules}})
+        delays_ns = {target: ms * 1_000_000 for target, ms in delays_ms.items()}
         rows = {}
         for endpoint, ref in refs.items():
             detail = api(f"jobs/{run}/trace/{ref[0]}")
-            rows[endpoint] = verify(detail, ref, ms*1_000_000)
-        report["runs"].append({"run":run,"additional_rtt_ms":ms,"endpoints":rows})
+            rows[endpoint] = verify(detail, ref, delays_ns)
+        return {"run": run, "endpoints": rows}
+
+    if args.counterfactual:
+        # Unequal fan-out branches with a tie for second place, plus a short branch
+        # that overtakes its sibling on both slack endpoints.
+        delays = {"test/shop/" + service: ms for service, ms in (
+            ("catalog", 9), ("payment", 6), ("ledger", 6), ("risk", 5),
+            ("identity", 2), ("stock", 30), ("shipping", 8), ("audit", 7))}
+        delays["db/test/shop//orders-main"] = 3
+        full = replay("Mixed RTTs", delays)
+        report["target_rtt_ms"] = delays
+        report["full_scenario"] = full
+        for removed in sorted(delays):
+            remaining = {target: ms for target, ms in delays.items() if target != removed}
+            reduced = replay("Without " + removed, remaining)
+            savings = {ep: full["endpoints"][ep]["Simulated"] - row["Simulated"]
+                       for ep, row in reduced["endpoints"].items()}
+            report["runs"].append({"removed": removed, "run": reduced["run"],
+                                   "root_saving_ns": savings,
+                                   "remaining_ties": [ep for ep, row in reduced["endpoints"].items()
+                                                      if row["tied"]],
+                                   "critical_targets": {ep: row["critical_targets"]
+                                                        for ep, row in reduced["endpoints"].items()}})
+    else:
+        for ms in (0, 2, 5, 10, 30):
+            run = replay(f"Waterfall +{ms} ms", dict.fromkeys(TARGETS, ms))
+            report["runs"].append({"additional_rtt_ms": ms, **run})
     print(json.dumps(report, indent=2))
 
 

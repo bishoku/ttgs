@@ -1,0 +1,665 @@
+{
+  "dataset": "197aeaae79c8b4c766d8a334d867e595",
+  "reference": "testdata/pilot-traces.ndjson.gz",
+  "coverage": {
+    "test/shop/gateway \u00b7 /barriers": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /control": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /detached": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /fanout": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /missing": {
+      "orphan": 1
+    },
+    "test/shop/gateway \u00b7 /nested": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /pair": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /parallel-db": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /serial-db": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /serial-rpc": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /slack10": {
+      "eligible": 1
+    },
+    "test/shop/gateway \u00b7 /slack20": {
+      "eligible": 1
+    }
+  },
+  "runs": [
+    {
+      "removed": "db/test/shop//orders-main",
+      "run": "cf9c6cda3bf0fe74e7575dafe6125fd4",
+      "root_saving_ns": {
+        "/serial-db": 120000000,
+        "/parallel-db": 3000000,
+        "/barriers": 24000000,
+        "/serial-rpc": 0,
+        "/fanout": 0,
+        "/nested": 0,
+        "/pair": 0,
+        "/slack20": 0,
+        "/slack10": 0,
+        "/detached": 0,
+        "/control": 0
+      },
+      "remaining_ties": [
+        "/parallel-db",
+        "/barriers"
+      ],
+      "critical_targets": {
+        "/serial-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/parallel-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/barriers": [
+          "db/test/shop//orders-main"
+        ],
+        "/serial-rpc": [
+          "test/shop/catalog",
+          "test/shop/payment",
+          "test/shop/ledger"
+        ],
+        "/fanout": [
+          "test/shop/catalog"
+        ],
+        "/nested": [
+          "test/shop/risk",
+          "test/shop/identity"
+        ],
+        "/pair": [
+          "test/shop/stock"
+        ],
+        "/slack20": [
+          "test/shop/stock"
+        ],
+        "/slack10": [
+          "test/shop/stock"
+        ],
+        "/detached": [],
+        "/control": []
+      }
+    },
+    {
+      "removed": "test/shop/audit",
+      "run": "9e9c1882c1a77197d983259673f1e67c",
+      "root_saving_ns": {
+        "/serial-db": 0,
+        "/parallel-db": 0,
+        "/barriers": 0,
+        "/serial-rpc": 0,
+        "/fanout": 0,
+        "/nested": 0,
+        "/pair": 0,
+        "/slack20": 0,
+        "/slack10": 0,
+        "/detached": 0,
+        "/control": 0
+      },
+      "remaining_ties": [
+        "/parallel-db",
+        "/barriers"
+      ],
+      "critical_targets": {
+        "/serial-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/parallel-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/barriers": [
+          "db/test/shop//orders-main"
+        ],
+        "/serial-rpc": [
+          "test/shop/catalog",
+          "test/shop/payment",
+          "test/shop/ledger"
+        ],
+        "/fanout": [
+          "test/shop/catalog"
+        ],
+        "/nested": [
+          "test/shop/risk",
+          "test/shop/identity"
+        ],
+        "/pair": [
+          "test/shop/stock"
+        ],
+        "/slack20": [
+          "test/shop/stock"
+        ],
+        "/slack10": [
+          "test/shop/stock"
+        ],
+        "/detached": [],
+        "/control": []
+      }
+    },
+    {
+      "removed": "test/shop/catalog",
+      "run": "e87cda5923586835cea57407c773c736",
+      "root_saving_ns": {
+        "/serial-db": 0,
+        "/parallel-db": 0,
+        "/barriers": 0,
+        "/serial-rpc": 9000000,
+        "/fanout": 3000000,
+        "/nested": 0,
+        "/pair": 0,
+        "/slack20": 0,
+        "/slack10": 0,
+        "/detached": 0,
+        "/control": 0
+      },
+      "remaining_ties": [
+        "/parallel-db",
+        "/barriers",
+        "/fanout"
+      ],
+      "critical_targets": {
+        "/serial-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/parallel-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/barriers": [
+          "db/test/shop//orders-main"
+        ],
+        "/serial-rpc": [
+          "test/shop/catalog",
+          "test/shop/payment",
+          "test/shop/ledger"
+        ],
+        "/fanout": [
+          "test/shop/payment"
+        ],
+        "/nested": [
+          "test/shop/risk",
+          "test/shop/identity"
+        ],
+        "/pair": [
+          "test/shop/stock"
+        ],
+        "/slack20": [
+          "test/shop/stock"
+        ],
+        "/slack10": [
+          "test/shop/stock"
+        ],
+        "/detached": [],
+        "/control": []
+      }
+    },
+    {
+      "removed": "test/shop/identity",
+      "run": "8486c7b0ca0902f2fd4aba9ca67877e9",
+      "root_saving_ns": {
+        "/serial-db": 0,
+        "/parallel-db": 0,
+        "/barriers": 0,
+        "/serial-rpc": 0,
+        "/fanout": 0,
+        "/nested": 2000000,
+        "/pair": 0,
+        "/slack20": 0,
+        "/slack10": 0,
+        "/detached": 0,
+        "/control": 0
+      },
+      "remaining_ties": [
+        "/parallel-db",
+        "/barriers"
+      ],
+      "critical_targets": {
+        "/serial-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/parallel-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/barriers": [
+          "db/test/shop//orders-main"
+        ],
+        "/serial-rpc": [
+          "test/shop/catalog",
+          "test/shop/payment",
+          "test/shop/ledger"
+        ],
+        "/fanout": [
+          "test/shop/catalog"
+        ],
+        "/nested": [
+          "test/shop/risk",
+          "test/shop/identity"
+        ],
+        "/pair": [
+          "test/shop/stock"
+        ],
+        "/slack20": [
+          "test/shop/stock"
+        ],
+        "/slack10": [
+          "test/shop/stock"
+        ],
+        "/detached": [],
+        "/control": []
+      }
+    },
+    {
+      "removed": "test/shop/ledger",
+      "run": "4328586214636e70aa8b1bb2519377fd",
+      "root_saving_ns": {
+        "/serial-db": 0,
+        "/parallel-db": 0,
+        "/barriers": 0,
+        "/serial-rpc": 6000000,
+        "/fanout": 0,
+        "/nested": 0,
+        "/pair": 0,
+        "/slack20": 0,
+        "/slack10": 0,
+        "/detached": 0,
+        "/control": 0
+      },
+      "remaining_ties": [
+        "/parallel-db",
+        "/barriers"
+      ],
+      "critical_targets": {
+        "/serial-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/parallel-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/barriers": [
+          "db/test/shop//orders-main"
+        ],
+        "/serial-rpc": [
+          "test/shop/catalog",
+          "test/shop/payment",
+          "test/shop/ledger"
+        ],
+        "/fanout": [
+          "test/shop/catalog"
+        ],
+        "/nested": [
+          "test/shop/risk",
+          "test/shop/identity"
+        ],
+        "/pair": [
+          "test/shop/stock"
+        ],
+        "/slack20": [
+          "test/shop/stock"
+        ],
+        "/slack10": [
+          "test/shop/stock"
+        ],
+        "/detached": [],
+        "/control": []
+      }
+    },
+    {
+      "removed": "test/shop/payment",
+      "run": "2201dd78673993cdfed555fe60a1470f",
+      "root_saving_ns": {
+        "/serial-db": 0,
+        "/parallel-db": 0,
+        "/barriers": 0,
+        "/serial-rpc": 6000000,
+        "/fanout": 0,
+        "/nested": 0,
+        "/pair": 0,
+        "/slack20": 0,
+        "/slack10": 0,
+        "/detached": 0,
+        "/control": 0
+      },
+      "remaining_ties": [
+        "/parallel-db",
+        "/barriers"
+      ],
+      "critical_targets": {
+        "/serial-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/parallel-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/barriers": [
+          "db/test/shop//orders-main"
+        ],
+        "/serial-rpc": [
+          "test/shop/catalog",
+          "test/shop/payment",
+          "test/shop/ledger"
+        ],
+        "/fanout": [
+          "test/shop/catalog"
+        ],
+        "/nested": [
+          "test/shop/risk",
+          "test/shop/identity"
+        ],
+        "/pair": [
+          "test/shop/stock"
+        ],
+        "/slack20": [
+          "test/shop/stock"
+        ],
+        "/slack10": [
+          "test/shop/stock"
+        ],
+        "/detached": [],
+        "/control": []
+      }
+    },
+    {
+      "removed": "test/shop/risk",
+      "run": "e515808fe33cfc2c32a045e8d3cfe6c1",
+      "root_saving_ns": {
+        "/serial-db": 0,
+        "/parallel-db": 0,
+        "/barriers": 0,
+        "/serial-rpc": 0,
+        "/fanout": 0,
+        "/nested": 5000000,
+        "/pair": 0,
+        "/slack20": 0,
+        "/slack10": 0,
+        "/detached": 0,
+        "/control": 0
+      },
+      "remaining_ties": [
+        "/parallel-db",
+        "/barriers"
+      ],
+      "critical_targets": {
+        "/serial-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/parallel-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/barriers": [
+          "db/test/shop//orders-main"
+        ],
+        "/serial-rpc": [
+          "test/shop/catalog",
+          "test/shop/payment",
+          "test/shop/ledger"
+        ],
+        "/fanout": [
+          "test/shop/catalog"
+        ],
+        "/nested": [
+          "test/shop/risk",
+          "test/shop/identity"
+        ],
+        "/pair": [
+          "test/shop/stock"
+        ],
+        "/slack20": [
+          "test/shop/stock"
+        ],
+        "/slack10": [
+          "test/shop/stock"
+        ],
+        "/detached": [],
+        "/control": []
+      }
+    },
+    {
+      "removed": "test/shop/shipping",
+      "run": "98ad99d5655493e509157823d3f167e8",
+      "root_saving_ns": {
+        "/serial-db": 0,
+        "/parallel-db": 0,
+        "/barriers": 0,
+        "/serial-rpc": 0,
+        "/fanout": 0,
+        "/nested": 0,
+        "/pair": 0,
+        "/slack20": 0,
+        "/slack10": 0,
+        "/detached": 0,
+        "/control": 0
+      },
+      "remaining_ties": [
+        "/parallel-db",
+        "/barriers"
+      ],
+      "critical_targets": {
+        "/serial-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/parallel-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/barriers": [
+          "db/test/shop//orders-main"
+        ],
+        "/serial-rpc": [
+          "test/shop/catalog",
+          "test/shop/payment",
+          "test/shop/ledger"
+        ],
+        "/fanout": [
+          "test/shop/catalog"
+        ],
+        "/nested": [
+          "test/shop/risk",
+          "test/shop/identity"
+        ],
+        "/pair": [
+          "test/shop/stock"
+        ],
+        "/slack20": [
+          "test/shop/stock"
+        ],
+        "/slack10": [
+          "test/shop/stock"
+        ],
+        "/detached": [],
+        "/control": []
+      }
+    },
+    {
+      "removed": "test/shop/stock",
+      "run": "69ca41506527249cf0ba179716fb2869",
+      "root_saving_ns": {
+        "/serial-db": 0,
+        "/parallel-db": 0,
+        "/barriers": 0,
+        "/serial-rpc": 0,
+        "/fanout": 0,
+        "/nested": 0,
+        "/pair": 30000000,
+        "/slack20": 2000000,
+        "/slack10": 12000000,
+        "/detached": 0,
+        "/control": 0
+      },
+      "remaining_ties": [
+        "/parallel-db",
+        "/barriers"
+      ],
+      "critical_targets": {
+        "/serial-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/parallel-db": [
+          "db/test/shop//orders-main"
+        ],
+        "/barriers": [
+          "db/test/shop//orders-main"
+        ],
+        "/serial-rpc": [
+          "test/shop/catalog",
+          "test/shop/payment",
+          "test/shop/ledger"
+        ],
+        "/fanout": [
+          "test/shop/catalog"
+        ],
+        "/nested": [
+          "test/shop/risk",
+          "test/shop/identity"
+        ],
+        "/pair": [
+          "test/shop/stock"
+        ],
+        "/slack20": [
+          "test/shop/shipping"
+        ],
+        "/slack10": [
+          "test/shop/shipping"
+        ],
+        "/detached": [],
+        "/control": []
+      }
+    }
+  ],
+  "target_rtt_ms": {
+    "test/shop/catalog": 9,
+    "test/shop/payment": 6,
+    "test/shop/ledger": 6,
+    "test/shop/risk": 5,
+    "test/shop/identity": 2,
+    "test/shop/stock": 30,
+    "test/shop/shipping": 8,
+    "test/shop/audit": 7,
+    "db/test/shop//orders-main": 3
+  },
+  "full_scenario": {
+    "run": "8bd4de7b9a09e573992199e5f81cd5cc",
+    "endpoints": {
+      "/serial-db": {
+        "Baseline": 180000000,
+        "Simulated": 300000000,
+        "tied": false,
+        "critical_targets": [
+          "db/test/shop//orders-main"
+        ],
+        "root_delta_ns": 120000000,
+        "critical_call_count": 40
+      },
+      "/parallel-db": {
+        "Baseline": 180000000,
+        "Simulated": 183000000,
+        "tied": true,
+        "critical_targets": [
+          "db/test/shop//orders-main"
+        ],
+        "root_delta_ns": 3000000,
+        "critical_call_count": 1
+      },
+      "/barriers": {
+        "Baseline": 180000000,
+        "Simulated": 204000000,
+        "tied": true,
+        "critical_targets": [
+          "db/test/shop//orders-main"
+        ],
+        "root_delta_ns": 24000000,
+        "critical_call_count": 8
+      },
+      "/serial-rpc": {
+        "Baseline": 180000000,
+        "Simulated": 201000000,
+        "tied": false,
+        "critical_targets": [
+          "test/shop/catalog",
+          "test/shop/payment",
+          "test/shop/ledger"
+        ],
+        "root_delta_ns": 21000000,
+        "critical_call_count": 3
+      },
+      "/fanout": {
+        "Baseline": 180000000,
+        "Simulated": 189000000,
+        "tied": false,
+        "critical_targets": [
+          "test/shop/catalog"
+        ],
+        "root_delta_ns": 9000000,
+        "critical_call_count": 1
+      },
+      "/nested": {
+        "Baseline": 180000000,
+        "Simulated": 187000000,
+        "tied": false,
+        "critical_targets": [
+          "test/shop/risk",
+          "test/shop/identity"
+        ],
+        "root_delta_ns": 7000000,
+        "critical_call_count": 2
+      },
+      "/pair": {
+        "Baseline": 180000000,
+        "Simulated": 210000000,
+        "tied": false,
+        "critical_targets": [
+          "test/shop/stock"
+        ],
+        "root_delta_ns": 30000000,
+        "critical_call_count": 1
+      },
+      "/slack20": {
+        "Baseline": 180000000,
+        "Simulated": 190000000,
+        "tied": false,
+        "critical_targets": [
+          "test/shop/stock"
+        ],
+        "root_delta_ns": 10000000,
+        "critical_call_count": 1
+      },
+      "/slack10": {
+        "Baseline": 180000000,
+        "Simulated": 200000000,
+        "tied": false,
+        "critical_targets": [
+          "test/shop/stock"
+        ],
+        "root_delta_ns": 20000000,
+        "critical_call_count": 1
+      },
+      "/detached": {
+        "Baseline": 180000000,
+        "Simulated": 180000000,
+        "tied": false,
+        "critical_targets": [],
+        "root_delta_ns": 0,
+        "critical_call_count": 0
+      },
+      "/control": {
+        "Baseline": 180000000,
+        "Simulated": 180000000,
+        "tied": false,
+        "critical_targets": [],
+        "root_delta_ns": 0,
+        "critical_call_count": 0
+      }
+    }
+  }
+}
