@@ -1,0 +1,80 @@
+// Package fixture describes ten interacting synthetic services. All time is UTC.
+package fixture
+
+import (
+	"fmt"
+	"ttgs/internal/model"
+)
+
+const Epoch int64 = 1764547200
+
+var Cases = []string{"serial-db", "parallel-db", "barriers", "serial-rpc", "fanout", "nested", "pair", "slack20", "slack10", "detached", "control", "missing"}
+var Services = []string{"gateway", "orders", "catalog", "payment", "ledger", "risk", "identity", "stock", "shipping", "audit"}
+
+func Make(i int) model.Trace {
+	trace := fmt.Sprintf("%032x", i+1)
+	base := (Epoch + int64(i)) * 1e9
+	seq := 0
+	var t model.Trace
+	add := func(svc int, p, name, kind string, start, end int, attrs ...model.Attr) string {
+		seq++
+		id := fmt.Sprintf("%016x", seq)
+		s := model.WireSpan{Trace: trace, ID: id, Parent: p, Name: name, Kind: "SPAN_KIND_" + kind, Start: base + int64(start)*1e6, End: base + int64(end)*1e6, Attributes: attrs}
+		t.Batches = append(t.Batches, model.Batch{Resource: model.Resource{Attributes: []model.Attr{model.A("service.name", Services[svc]), model.A("service.namespace", "shop"), model.A("deployment.environment.name", "test")}}, Scopes: []model.Scope{{Spans: []model.WireSpan{s}}}})
+		return id
+	}
+	c := Cases[i%len(Cases)]
+	root := add(0, "", c, "SERVER", 0, 180, model.A("http.route", "/"+c))
+	rpc := func(src, dst int, p string, start, end int, attrs ...model.Attr) string {
+		client := add(src, p, "call "+Services[dst], "CLIENT", start, end, attrs...)
+		return add(dst, client, "handle", "SERVER", start+1, end-1)
+	}
+	db := func(p string, j, start, end int, attrs ...model.Attr) {
+		attrs = append(attrs, model.A("db.system.name", "oracle"), model.A("db.namespace", "orders-main"))
+		add(j, p, "query", "CLIENT", start, end, attrs...)
+	}
+	join := model.A("ttgs.join", "all")
+	switch c {
+	case "serial-db", "barriers", "parallel-db":
+		p := rpc(0, 1, root, 1, 179)
+		n := 40
+		if c == "parallel-db" {
+			n = 10
+		}
+		for k := 0; k < n; k++ {
+			s := 5 + 4*k
+			if c == "parallel-db" {
+				s = 5
+			}
+			if c == "barriers" {
+				s = 5 + 20*(k/5)
+			}
+			db(p, 1, s, s+3, join)
+		}
+	case "serial-rpc", "fanout":
+		for k := 0; k < 3; k++ {
+			s := 5 + 40*k
+			if c == "fanout" {
+				s = 5
+			}
+			rpc(0, 2+k, root, s, s+30, join)
+		}
+	case "nested":
+		p := rpc(0, 5, root, 5, 105)
+		rpc(5, 6, p, 15, 65)
+	case "pair":
+		rpc(0, 7, root, 10, 60)
+	case "slack20", "slack10":
+		end := 80
+		if c == "slack10" {
+			end = 90
+		}
+		rpc(0, 7, root, 10, end, join)
+		rpc(0, 8, root, 10, 100, join)
+	case "detached":
+		rpc(0, 9, root, 170, 210, model.A("ttgs.detached", "true"))
+	case "missing":
+		db("eeeeeeeeeeeeeeee", 1, 4, 8)
+	}
+	return t
+}

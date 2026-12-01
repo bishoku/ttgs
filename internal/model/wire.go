@@ -1,0 +1,75 @@
+package model
+
+// Wire types cover the OTLP/JSON span fields used by the analytics pipeline.
+import "encoding/json"
+
+type Value struct {
+	String string `json:"stringValue,omitempty"`
+}
+type Attr struct {
+	Key   string `json:"key"`
+	Value Value  `json:"value"`
+}
+
+func A(k, v string) Attr { return Attr{k, Value{v}} }
+func Get(a []Attr, keys ...string) string {
+	for _, k := range keys {
+		for _, v := range a {
+			if v.Key == k && v.Value.String != "" {
+				return v.Value.String
+			}
+		}
+	}
+	return ""
+}
+
+type Resource struct {
+	Attributes []Attr `json:"attributes"`
+}
+type WireSpan struct {
+	Trace      string `json:"traceId"`
+	ID         string `json:"spanId"`
+	Parent     string `json:"parentSpanId,omitempty"`
+	Name       string `json:"name"`
+	Kind       any    `json:"kind"`
+	Start      int64  `json:"startTimeUnixNano,string"`
+	End        int64  `json:"endTimeUnixNano,string"`
+	Attributes []Attr `json:"attributes,omitempty"`
+	Status     struct {
+		Code any `json:"code"`
+	} `json:"status,omitempty"`
+	Links []struct {
+		Trace string `json:"traceId"`
+		Span  string `json:"spanId"`
+	} `json:"links,omitempty"`
+}
+type Scope struct {
+	Spans []WireSpan `json:"spans"`
+}
+type Batch struct {
+	Resource Resource `json:"resource"`
+	Scopes   []Scope  `json:"scopeSpans"`
+	Old      []Scope  `json:"instrumentationLibrarySpans,omitempty"`
+}
+type Trace struct {
+	Batches []Batch `json:"resourceSpans"`
+}
+
+func (t *Trace) UnmarshalJSON(b []byte) error {
+	var x struct {
+		Resources []Batch         `json:"resourceSpans"`
+		Batches   []Batch         `json:"batches"`
+		Trace     json.RawMessage `json:"trace"`
+	}
+	if err := json.Unmarshal(b, &x); err != nil {
+		return err
+	}
+	if len(x.Trace) > 0 {
+		return json.Unmarshal(x.Trace, t)
+	}
+	t.Batches = x.Resources
+	if t.Batches == nil {
+		t.Batches = x.Batches
+	}
+	return nil
+}
