@@ -172,7 +172,7 @@ aside {
   background: #fff1e3;
   color: #813805;
 }
-canvas {
+canvas[aria-label="Yönlü servis grafiği"] {
   width: 100%;
   height: 340px;
   background: #f4f8f7;

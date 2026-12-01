@@ -68,28 +68,24 @@ export function topology(el, edges, key, select) {
     view.kill();
   };
 }
-export async function dagLayout(nodes) {
+export function dagLayout(nodes) {
   const elk = new ELK();
-  try {
-    return await elk.layout({
-      id: "trace",
-      layoutOptions: {
-        "elk.algorithm": "layered",
-        "elk.direction": "RIGHT",
-        "elk.spacing.nodeNode": "14",
-      },
-      children: nodes.map((n, i) => ({ id: String(i), width: 72, height: 22 })),
-      edges: nodes.flatMap((n, i) =>
-        (n.Pred || []).map((p) => ({
-          id: p + "-" + i,
-          sources: [String(p)],
-          targets: [String(i)],
-        })),
-      ),
-    });
-  } finally {
-    elk.terminateWorker?.();
-  }
+  return elk.layout({
+    id: "trace",
+    layoutOptions: {
+      "elk.algorithm": "layered",
+      "elk.direction": "RIGHT",
+      "elk.spacing.nodeNode": "14",
+    },
+    children: nodes.map((n, i) => ({ id: String(i), width: 72, height: 22 })),
+    edges: nodes.flatMap((n, i) =>
+      (n.Pred || []).map((p) => ({
+        id: p + "-" + i,
+        sources: [String(p)],
+        targets: [String(i)],
+      })),
+    ),
+  });
 }
 export function distribution(el, s) {
   const chart = echarts.init(el);

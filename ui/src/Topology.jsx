@@ -141,7 +141,7 @@ export default function Topology({
         <>
           <p>
             Bağlı girişler ·{" "}
-            {Object.entries(examples[focus] || {}).map(([name, tid]) => (
+            {Object.entries(examples?.[focus] || {}).map(([name, tid]) => (
               <button key={name} onClick={() => inspect(tid)}>
                 {name}
               </button>
