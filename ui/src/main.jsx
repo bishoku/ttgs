@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { request, ms, short } from "./client";
+import { request, ms } from "./client";
 import { decodeIndex } from "./indexWire";
 import Topology from "./Topology";
 import { Chart } from "./Visuals";
 import Trace from "./Trace";
+import ScenarioEditor from "./ScenarioEditor";
 import "./style.css";
 const utc = (v) => new Date(v).toISOString().slice(0, 19);
 function App() {
@@ -22,14 +23,19 @@ function App() {
     [start, A] = useState("2025-12-01T00:00:00"),
     [end, Z] = useState("2025-12-01T00:02:00"),
     [query, Q] = useState("{}"),
-    [target, K] = useState(""),
-    [rtt, V] = useState(3),
-    [advanced, H] = useState(""),
+    [tracking, track] = useState(null),
     [tab, S] = useState("Veri seti");
   const ds = jobs.filter((j) => j.Kind === "dataset" && j.State === "complete"),
     runs = jobs.filter(
       (j) => j.Kind === "run" && j.Dataset === id && j.State === "complete",
     );
+  const resultRules = runs.find(j => j.ID === run)?.Scenario?.Rules || [];
+  const tracked = tracking?.dataset === id ? tracking : null;
+  const job = tracked && jobs.find(j => j.ID === tracked.id);
+  const running = tracked && (!job || ["queued", "running"].includes(job.State));
+  useEffect(() => {
+    if (job?.State === "complete") R(job.ID);
+  }, [job?.ID, job?.State]);
   async function action(fn) {
     E("");
     U(true);
@@ -75,17 +81,13 @@ function App() {
     P(null);
     T(null);
     B(null);
-    H("");
+    track(null);
     if (id)
       request("jobs/" + id + "/index?format=compact-v1")
         .then(decodeIndex)
         .then((x) => {
           if (live) {
             X(x);
-            K(
-              (x.Edges.find((e) => e.Type === "db") || x.Edges[0])?.Target ||
-                "",
-            );
           }
         })
         .catch((e) => live && E(e.message));
@@ -109,7 +111,7 @@ function App() {
   const submit = async (path, body) => {
     const x = await request(path, body);
     J(await request("jobs"));
-    F("İş başlatıldı · " + x.id.slice(0, 8));
+    F("Snapshot oluşturma isteği alındı. Tempo kayıtlarının durumunu iş geçmişinden izleyebilirsiniz.");
   };
   const showTrace = (tid, selection) =>
     action(async () =>
@@ -156,7 +158,7 @@ function App() {
             {err} <button onClick={() => E("")}>Kapat</button>
           </aside>
         )}
-        {info && <p role="status">{info}</p>}
+        {info && tab === "Veri seti" && <p role="status">{info}</p>}
         {tab === "Veri seti" && (
           <>
             <section>
@@ -255,6 +257,7 @@ function App() {
                                     S("Topoloji");
                                   } else {
                                     I(j.Dataset);
+                                    track(null);
                                     S("Simülasyon");
                                     R(j.ID);
                                   }
@@ -321,7 +324,7 @@ function App() {
             <section>
               <label>
                 Topoloji senaryosu
-                <select value={run} onChange={(e) => R(e.target.value)}>
+                <select value={run} onChange={(e) => { track(null); R(e.target.value); }}>
                   <option value="">Baseline</option>
                   {runs.map((j) => (
                     <option key={j.ID} value={j.ID}>
@@ -354,68 +357,36 @@ function App() {
             </section>
           </>
         )}
+        {tab === "Simülasyon" && !id && <p>Simülasyonu başlatmak için Veri seti sekmesinde bir snapshot oluşturun.</p>}
+        {tab === "Simülasyon" && id && !index && !err && <p role="status">Snapshot hedefleri yükleniyor…</p>}
+        {index && <div hidden={tab !== "Simülasyon"}>
+            <ScenarioEditor key={id} edges={index.Edges} busy={busy || !!running}
+              launch={scenario => action(async () => {
+                const result = await request("runs", { Dataset: id, Scenario: scenario });
+                R("");
+                track({ id: result.id, dataset: id, name: scenario.Name || "RTT senaryosu" });
+                J(await request("jobs"));
+              })} />
+        </div>}
         {index && tab === "Simülasyon" && (
           <>
             <section>
-              <h2>RTT senaryosu</h2>
-              <div className="controls">
-                <label>
-                  Hedef
-                  <select value={target} onChange={(e) => K(e.target.value)}>
-                    {[...new Set(index.Edges.map((e) => e.Target))]
-                      .sort()
-                      .map((k) => (
-                        <option key={k}>{k}</option>
-                      ))}
-                  </select>
-                </label>
-                <label>
-                  Çağrı başına ek RTT (ms)
-                  <input
-                    type="number"
-                    min="0"
-                    step=".1"
-                    value={rtt}
-                    onChange={(e) => V(e.target.value)}
-                  />
-                </label>
-              </div>
-              <details>
-                <summary>Çoklu kural ve DC yerleşimi · JSON</summary>
-                <textarea
-                  aria-label="Senaryo JSON"
-                  placeholder={'{"Name":"taşıma","Rules":[]}'}
-                  value={advanced}
-                  onChange={(e) => H(e.target.value)}
-                />
-              </details>
-              <button
-                className="primary"
-                disabled={busy || (!target && !advanced)}
-                onClick={() =>
-                  action(() =>
-                    submit("runs", {
-                      Dataset: id,
-                      Scenario: advanced
-                        ? JSON.parse(advanced)
-                        : {
-                            Name: short(target) + " +" + rtt + " ms",
-                            Rules: [
-                              { Target: target, AdditionalRTTMS: Number(rtt) },
-                            ],
-                          },
-                    }),
-                  )
-                }
-              >
-                Senaryoyu çalıştır
-              </button>
-            </section>
-            <section>
-              <h2>Sonuçlar</h2>
+              <h2>Simülasyon sonucu</h2>
+              {tracked && <div role="status" className="run-status">
+                <strong>{tracked.name}</strong>
+                {running ? <>
+                  <p>{job?.State === "running"
+                    ? "Kayıtlı istekler inceleniyor. Eşleşen çağrılara ek RTT uygulanıyor ve kritik yollar yeniden hesaplanıyor."
+                    : "Senaryo sırada. Hesaplama tamamlandığında sonuç burada açılacak."}</p>
+                  {job?.Total > 0 && <><progress value={job.Done} max={job.Total} aria-label="İncelenen kayıtlar" /> {job.Done} / {job.Total} kayıt incelendi</>}
+                </> : job.State === "complete"
+                  ? <p>{report && run === job.ID ? "Simülasyon tamamlandı. Önceki ve yeni yanıt süreleri aşağıda." : "Hesaplama tamamlandı. Rapor yükleniyor."}</p>
+                  : <p>{job.State === "canceled" ? "Simülasyon iptal edildi." : "Simülasyon tamamlanamadı."} {job.Error}</p>}
+              </div>}
+              {!tracked && !run && <p>Bir senaryo çalıştırın veya önceki sonuçlardan birini açın.</p>}
               <label>
                 Tamamlanan senaryo
-                <select value={run} onChange={(e) => R(e.target.value)}>
+                <select disabled={!!running} value={run} onChange={(e) => { track(null); R(e.target.value); }}>
                   <option value="">Seçin</option>
                   {runs.map((j) => (
                     <option key={j.ID} value={j.ID}>
@@ -439,9 +410,15 @@ function App() {
                       </article>
                     ))}
                   </div>
+                  {report.Overall.N > 0 && <p>İsteklerin %95’i gözlenen veride {ms(report.Overall.Baseline.P95)} ms, simülasyonda {ms(report.Overall.Simulated.P95)} ms içinde tamamlandı.</p>}
+                  {resultRules.length > 0 && resultRules.every(rule => rule.Target && !rule.Source && !rule.Service) && (
+                    <ul aria-label="Hedeflere uygulanan RTT">
+                      {resultRules.map((rule, i) => <li key={i}>{rule.Target} · çağrı başına +{rule.AdditionalRTTMS} ms · {report.Hits?.[i] ?? 0} eşleşen çağrı</li>)}
+                    </ul>
+                  )}
                   <Chart stats={report.Overall} />
                   <p>
-                    {report.Scope} · dışlanan{" "}
+                    {report.Scope?.includes("N/n") ? "Örnekleme ağırlıklarıyla hesaplandı" : "Gözlenen istekler eşit ağırlıkla hesaplandı"} · Dışlanan kayıt:{" "}
                     {Object.values(report.Excluded).reduce((a, b) => a + b, 0)}
                   </p>
                   {[
