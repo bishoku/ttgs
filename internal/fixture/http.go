@@ -6,9 +6,17 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"ttgs/internal/model"
 )
 
 func Handler(count int) http.Handler {
+	return TraceHandler(count, Make)
+}
+
+// TraceHandler serves consecutive, one-second fixture slots starting at Epoch.
+// makeTrace receives the zero-based slot used for both search and trace lookup.
+func TraceHandler(count int, makeTrace func(int) model.Trace) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/search", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -35,7 +43,7 @@ func Handler(count int) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"trace": Make(int(n - 1)), "status": "COMPLETE"})
+		json.NewEncoder(w).Encode(map[string]any{"trace": makeTrace(int(n - 1)), "status": "COMPLETE"})
 	})
 	return mux
 }

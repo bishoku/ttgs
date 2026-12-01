@@ -30,40 +30,7 @@ func TestPilotWorkflow(t *testing.T) {
 		t.Logf("pilot artifacts %s", dir)
 	}
 	a := New(dir, "", &tempo.Source{URL: "http://fixture", Tenant: "pilot", Rate: 100000, Client: &http.Client{Transport: localTransport{fixture.Handler(12)}}}, 4)
-	h := a.Handler()
-	call := func(method, path string, body any, want int, out any) {
-		t.Helper()
-		b, _ := json.Marshal(body)
-		r := httptest.NewRequest(method, path, bytes.NewReader(b))
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code != want {
-			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
-		}
-		if out != nil {
-			if e := json.Unmarshal(w.Body.Bytes(), out); e != nil {
-				t.Fatal(e)
-			}
-		}
-	}
-	wait := func(id string) {
-		t.Helper()
-		end := time.Now().Add(10 * time.Second)
-		for time.Now().Before(end) {
-			j, e := a.load(id)
-			if e != nil {
-				t.Fatal(e)
-			}
-			if j.State == "complete" {
-				return
-			}
-			if j.State == "failed" {
-				t.Fatal(j.Error)
-			}
-			time.Sleep(time.Millisecond * 10)
-		}
-		t.Fatal("job deadline")
-	}
+	call, wait := workflowRequests(t, a)
 	var created struct{ ID string }
 	call("POST", "/api/datasets", tempo.Spec{Start: fixture.Epoch, End: fixture.Epoch + 12, Query: "{}", Limit: 3}, 202, &created)
 	ds := created.ID
@@ -119,8 +86,46 @@ func TestPilotWorkflow(t *testing.T) {
 	r := httptest.NewRequest("GET", "/api/jobs", nil)
 	r.Header.Set("X-Scope-OrgID", "other")
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
+	a.Handler().ServeHTTP(w, r)
 	if w.Code != 403 {
 		t.Fatal("tenant boundary")
 	}
+}
+
+func workflowRequests(t *testing.T, a *App) (func(string, string, any, int, any), func(string)) {
+	h := a.Handler()
+	call := func(method, path string, body any, want int, out any) {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		r := httptest.NewRequest(method, path, bytes.NewReader(b))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+		if out != nil {
+			if e := json.Unmarshal(w.Body.Bytes(), out); e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
+	wait := func(id string) {
+		t.Helper()
+		end := time.Now().Add(10 * time.Second)
+		for time.Now().Before(end) {
+			j, e := a.load(id)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if j.State == "complete" {
+				return
+			}
+			if j.State == "failed" {
+				t.Fatal(j.Error)
+			}
+			time.Sleep(time.Millisecond * 10)
+		}
+		t.Fatal("job deadline")
+	}
+	return call, wait
 }

@@ -12,6 +12,27 @@ var Cases = []string{"serial-db", "parallel-db", "barriers", "serial-rpc", "fano
 var Services = []string{"gateway", "orders", "catalog", "payment", "ledger", "risk", "identity", "stock", "shipping", "audit"}
 
 func Make(i int) model.Trace {
+	c := Cases[i%len(Cases)]
+	return makeCase(i, c, "/"+c, 180)
+}
+
+// RankingTrace alternates two endpoints over a 40-second cohort. Every tenth
+// request per endpoint uses its rare path (two samples in the upper decile).
+func RankingTrace(i int) model.Trace {
+	rare := i/2%10 == 9
+	if i%2 == 0 {
+		if rare {
+			return makeCase(i, "parallel-db", "/steady", 330)
+		}
+		return makeCase(i, "serial-db", "/steady", 180)
+	}
+	if rare {
+		return makeCase(i, "serial-db", "/tail", 220)
+	}
+	return makeCase(i, "parallel-db", "/tail", 180)
+}
+
+func makeCase(i int, c, route string, rootMS int) model.Trace {
 	trace := fmt.Sprintf("%032x", i+1)
 	base := (Epoch + int64(i)) * 1e9
 	seq := 0
@@ -23,8 +44,7 @@ func Make(i int) model.Trace {
 		t.Batches = append(t.Batches, model.Batch{Resource: model.Resource{Attributes: []model.Attr{model.A("service.name", Services[svc]), model.A("service.namespace", "shop"), model.A("deployment.environment.name", "test")}}, Scopes: []model.Scope{{Spans: []model.WireSpan{s}}}})
 		return id
 	}
-	c := Cases[i%len(Cases)]
-	root := add(0, "", c, "SERVER", 0, 180, model.A("http.route", "/"+c))
+	root := add(0, "", c, "SERVER", 0, rootMS, model.A("http.route", route))
 	rpc := func(src, dst int, p string, start, end int, attrs ...model.Attr) string {
 		client := add(src, p, "call "+Services[dst], "CLIENT", start, end, attrs...)
 		return add(dst, client, "handle", "SERVER", start+1, end-1)
