@@ -52,3 +52,30 @@ go run ./cmd/topologybench /tmp/ttgs-topology-bench
 Link deneyi sabit havuzda 40 seri işlem, 10 beklenen paralel işlem ve ayrı kontrol bağlantısı kullanır. Müdahale yalnız relay üzerinde iki yöne bölünür. Her koşulda ayrıca tek çağrı RTT kalibrasyonu yapılır, tahmin F0 fixture’ından alınır. Kalibrasyon ve değerlendirme örnekleri ayrıdır. Rapor P50/P95, mutlak hata ve blok bootstrap aralığı içerir. Gerçek TCP tekrarına uygun host ve uygulama–DB pilotu gerekir.
 
 Replay benchmark aynı derlenmiş 50 span’lik şekli bir milyon farklı örnek kimliğinde oynatır. Disk okuma, gerçek dağılım, Parquet ve PostgreSQL yayımı bu mikrobenchmark süresine girmez. Kurumsal batch kabulünde gerçek saklama yolu, referans CPU/RAM/SSD ve uçtan uca run süresi birlikte ölçülmelidir.
+
+### F6 tarayıcı ölçümünü tekrarlama
+
+Donanım hızlandırmalı Chrome kurulu macOS veya Linux makinede proje kökünden çalıştırın. Referans bellek 16 GB, viewport 1920 × 1080’dir. Ölçüm ayrı bir fixture veri dizini ve geçici Chrome profilleri kullanır. Ana React dosyaları ile görselleştirme bundle’ını sırayla derleyin.
+
+```sh
+npm --prefix ui ci && npm --prefix ui run build
+npm --prefix ui/visuals ci && npm --prefix ui/visuals run build
+bench_dir=$(mktemp -d)
+source_dir=$(python3 -c 'import hashlib; print(hashlib.sha256(bytes(1)+b"http://mocktempo:3200").hexdigest())')
+go run ./cmd/topologybench "$bench_dir/$source_dir"
+TEMPO_URL=http://mocktempo:3200 TEMPO_TENANT='' DATA_DIR="$bench_dir" LISTEN_ADDR=127.0.0.1:18083 go run ./cmd/ttgs
+```
+
+Başka bir terminalde Chrome yolunu platforma göre ayarlayın. Ölçüm istemcisini geçici dizine kurun. Yerel koşumda Node.js 26.3 kullanıldı. İkinci Chrome oturumu yalnız index API yükünü ölçer. Yerel sunucuyu deney sonunda Ctrl+C ile kapatın.
+
+```sh
+bench_tools=$(mktemp -d)
+npm install --prefix "$bench_tools" puppeteer-core@25.19.0
+CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
+NODE_PATH="$bench_tools/node_modules" node scripts/browser-benchmark.mjs \
+  http://127.0.0.1:18083 "$bench_tools/browser-result.json"
+```
+
+JSON çıktısında açılış süreleri, 100 seçim, komşuluk ve index süreleri, iki görünümün FPS örnekleri ve aşama bazında renderer RSS bulunur. Bellek 200 ms aralıkla örneklenir. Kısa tepeler örnekler arasına düşebilir, paylaşılan GPU sürecinin belleği ayrı kalır. Makine özellikleri, WebGL durumu ve Chrome sürümü de kaydedilir.
+
+Aynı sekmede grafik ve API yükünü birlikte sınamak için komuta son argüman olarak `combined` verin ve farklı bir çıktı dosyası seçin.

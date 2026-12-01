@@ -2,15 +2,34 @@ import Graph from "graphology";
 import Sigma from "sigma";
 import { EdgeArrowProgram } from "sigma/rendering";
 import Layout from "graphology-layout-forceatlas2/worker";
-import ELK from "elkjs/lib/elk.bundled.js";
-import * as echarts from "echarts";
+import * as echarts from "echarts/core";
+import { BarChart } from "echarts/charts";
+import {
+  GridComponent,
+  LegendComponent,
+  TooltipComponent,
+} from "echarts/components";
+import { CanvasRenderer } from "echarts/renderers";
+
+echarts.use([
+  BarChart,
+  GridComponent,
+  LegendComponent,
+  TooltipComponent,
+  CanvasRenderer,
+]);
 export function topology(el, edges, key, select) {
   const graph = new Graph({
-      type: "directed",
-      multi: true,
-      allowSelfLoops: true,
-    }),
-    names = [...new Set(edges.flatMap((e) => [e.Source, e.Target]))].sort();
+    type: "directed",
+    multi: true,
+    allowSelfLoops: true,
+  });
+  const unique = new Set();
+  for (const edge of edges) {
+    unique.add(edge.Source);
+    unique.add(edge.Target);
+  }
+  const names = [...unique].sort();
   const cache = "ttgs-layout-v1/" + key;
   let stored = {};
   try {
@@ -52,7 +71,8 @@ export function topology(el, edges, key, select) {
     layout.start();
     timer = setTimeout(
       () => {
-        layout.stop();
+        layout.kill();
+        layout = null;
         const coordinates = {};
         graph.forEachNode((n, p) => (coordinates[n] = { x: p.x, y: p.y }));
         try {
@@ -68,7 +88,8 @@ export function topology(el, edges, key, select) {
     view.kill();
   };
 }
-export function dagLayout(nodes) {
+export async function dagLayout(nodes) {
+  const { default: ELK } = await import("elkjs/lib/elk.bundled.js");
   const elk = new ELK();
   return elk.layout({
     id: "trace",

@@ -33,22 +33,24 @@ export default function Topology({
   const visibleEdge = (e) =>
     e.Count >= cut &&
     e.DurationNS / e.Count / 1e6 >= latency &&
-    (costs.get(JSON.stringify([e.Source, e.Target])) || 0) >= impact;
-  const groups = useMemo(
-    () =>
-      [
-        ...new Set(
-          edges.flatMap((e) => [cluster(e.Source), cluster(e.Target)]),
-        ),
-      ].sort(),
-    [edges],
-  );
+    (costs.size ? costs.get(JSON.stringify([e.Source, e.Target])) || 0 : 0) >=
+      impact;
+  const catalog = useMemo(() => {
+    const nodes = new Set();
+    for (const edge of edges) {
+      nodes.add(edge.Source);
+      nodes.add(edge.Target);
+    }
+    const names = [...nodes].sort();
+    const byNode = new Map(names.map((name) => [name, cluster(name)]));
+    return { names, byNode, groups: [...new Set(byNode.values())].sort() };
+  }, [edges]);
   const services = useMemo(
     () =>
-      [...new Set(edges.flatMap((e) => [e.Source, e.Target]))]
-        .filter((n) => !group || cluster(n) === group)
-        .sort(),
-    [edges, group],
+      group
+        ? catalog.names.filter((n) => catalog.byNode.get(n) === group)
+        : catalog.names,
+    [catalog, group],
   );
   useEffect(() => {
     let alive = true;
@@ -66,11 +68,11 @@ export default function Topology({
       edges.filter(
         (e) =>
           (!group ||
-            cluster(e.Source) === group ||
-            cluster(e.Target) === group) &&
+            catalog.byNode.get(e.Source) === group ||
+            catalog.byNode.get(e.Target) === group) &&
           visibleEdge(e),
       ),
-    [group, edges, cut, latency, impact, costs],
+    [group, edges, cut, latency, impact, costs, catalog],
   );
   const visible = (neighbors?.edges || []).filter(visibleEdge);
   return (
@@ -87,7 +89,7 @@ export default function Topology({
             }}
           >
             <option value="">Tüm kümeler</option>
-            {groups.map((g) => (
+            {catalog.groups.map((g) => (
               <option key={g}>{g}</option>
             ))}
           </select>
