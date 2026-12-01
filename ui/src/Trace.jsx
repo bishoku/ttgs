@@ -5,11 +5,64 @@ const latency = (ns) =>
   ns > 0 && ns < 1e6
     ? ns.toLocaleString("tr-TR") + " ns"
     : (ns / 1e6).toLocaleString("tr-TR", { maximumFractionDigits: 6 }) + " ms";
+function explainImpact(impact, applied, calls) {
+  const {
+    MatchedRTTNS,
+    PathAddedNS,
+    PathHeadroomNS,
+    Contributions,
+    ScenarioHasTies,
+  } = impact;
+  const tie = ScenarioHasTies
+    ? " Birden fazla yol aynı yanıt süresini veriyor."
+    : "";
+  if (!MatchedRTTNS) return "Bu isteğe ek RTT uygulanmadı." + tie;
+
+  if (PathHeadroomNS > 0) {
+    const target =
+      Contributions.length === 1 &&
+      calls.get(Contributions[0].Invocation)?.Target;
+    const path = target
+      ? `${short(target)} çağrısının bulunduğu yol`
+      : "Seçilen senaryo yolu";
+    const result = impact.RootDeltaNS
+      ? "yanıt süresini belirledi"
+      : "önceki kritik yolla eşitlendi";
+    return (
+      `${path} başlangıçta ${latency(PathHeadroomNS)} daha kısaydı. Bu yola ${latency(PathAddedNS)} eklenince ${result}.` +
+      tie
+    );
+  }
+  const count = Object.values(applied).filter((match) => match.NS > 0).length;
+  const matched = `${count} çağrıya toplam ${latency(MatchedRTTNS)} eklendi.`;
+  if (!PathAddedNS)
+    return matched + " Ek süre seçilen kritik yolun dışında kaldı." + tie;
+  return (
+    matched +
+    ` Seçilen kritik yola ${Contributions.length} çağrı katkıda bulundu. İstek ${latency(impact.RootDeltaNS)} uzadı.` +
+    tie
+  );
+}
+
 export default function Trace({ data, onClose }) {
   const { Record: r, DAG: d } = data.trace,
     o = data.outcome,
     impact = data.pathImpact;
   const [selected, select] = useState(r.Root);
+  const [criticalOnly, setCriticalOnly] = useState(false);
+  const calls = new Map((r.Calls || []).map((call) => [call.ID, call]));
+  const charges = new Map(
+    (impact?.Contributions || []).map((c) => [c.Invocation, c.AddedNS]),
+  );
+  const criticalCalls = new Set(
+    (o?.Simulated.Path || [])
+      .map((i) => d.Nodes[i].Charge)
+      .filter((id) => calls.has(id)),
+  );
+  function selectSpan(id) {
+    if (!criticalCalls.has(id)) setCriticalOnly(false);
+    select(id);
+  }
   const spans = Object.values(r.Spans).sort(
     (a, b) => a.Start - b.Start || a.ID.localeCompare(b.ID),
   );
@@ -23,45 +76,74 @@ export default function Trace({ data, onClose }) {
         <h2>{r.Endpoint}</h2>
         <button onClick={onClose}>Kapat</button>
       </header>
-      <code>{r.Trace}</code>
-      <p>
-        {o
-          ? ms(o.Baseline.NS / 1e6) + " → " + ms(o.Simulated.NS / 1e6) + " ms"
-          : "Dışlama · " + d.Reason}
-      </p>
-      {impact?.MatchedRTTNS > 0 && (
-        <p>
-          Eşleşen çağrılara toplam {latency(impact.MatchedRTTNS)} eklendi.
-          Seçilen senaryo yolunda ek süre {latency(impact.PathAddedNS)},
-          bu yolun başlangıçtaki süre farkı {latency(impact.PathHeadroomNS)}.
-          Kök gecikmesindeki artış {latency(impact.RootDeltaNS)}.
-          {impact.PathChanged && " Seçilen kritik yol değişti."}
-          {impact.ScenarioHasTies && " Senaryoda eşit süreli kritik yollar var."}
-        </p>
+      {data.scenario && <p>Senaryo · {data.scenario}</p>}
+      {data.selection && data.selection !== r.Endpoint && (
+        <p>Seçilen sonuç · {data.selection}</p>
       )}
-      <h3>Waterfall</h3>
+      <p>
+        {o ? (
+          <strong>
+            Bu isteğin süresi · {latency(o.Baseline.NS)}
+            {data.scenario &&
+              ` → ${latency(o.Simulated.NS)} (+${latency(o.Simulated.NS - o.Baseline.NS)})`}
+          </strong>
+        ) : (
+          "Dışlama · " + d.Reason
+        )}
+      </p>
+      {data.scenario && impact && (
+        <p>{explainImpact(impact, o.Applied, calls)}</p>
+      )}
+      <small>
+        Trace · <code>{r.Trace}</code>
+      </small>
+      <h3>Waterfall · gözlenen süreler</h3>
+      {criticalCalls.size > 0 && (
+        <button
+          aria-pressed={criticalOnly}
+          onClick={() => {
+            if (!criticalOnly && !criticalCalls.has(selected)) {
+              select(
+                charges.keys().next().value ??
+                  criticalCalls.values().next().value,
+              );
+            }
+            setCriticalOnly(!criticalOnly);
+          }}
+        >
+          {criticalOnly ? "Tüm span’ları göster" : "Kritik çağrıları göster"}
+        </button>
+      )}
       <div className="scroll waterfall">
-        {spans.map((s) => (
-          <button
-            key={s.ID}
-            className={selected === s.ID ? "active" : ""}
-            onClick={() => select(s.ID)}
-          >
-            <span>
-              {short(s.Service)} · {s.Op}
-            </span>
-            <i>
-              <b
-                style={{
-                  left: ((s.Start - start) / duration) * 100 + "%",
-                  width:
-                    Math.max(0.4, ((s.End - s.Start) / duration) * 100) + "%",
-                }}
-              />
-            </i>
-            <small>{ms((s.End - s.Start) / 1e6)} ms</small>
-          </button>
-        ))}
+        {spans
+          .filter((s) => !criticalOnly || criticalCalls.has(s.ID))
+          .map((s) => (
+            <button
+              key={s.ID}
+              className={selected === s.ID ? "active" : ""}
+              onClick={() => select(s.ID)}
+            >
+              <span>
+                {short(s.Service)} · {s.Op}
+                {criticalOnly &&
+                  calls.has(s.ID) &&
+                  ` → ${short(calls.get(s.ID).Target)}`}
+                {criticalOnly && charges.has(s.ID) && (
+                  <small> · katkı +{latency(charges.get(s.ID))}</small>
+                )}
+              </span>
+              <i>
+                <b
+                  style={{
+                    left: ((s.Start - start) / duration) * 100 + "%",
+                    width:
+                      Math.max(0.4, ((s.End - s.Start) / duration) * 100) + "%",
+                  }}
+                />
+              </i>
+              <small>{ms((s.End - s.Start) / 1e6)} ms</small>
+            </button>
+          ))}
       </div>
       {o && (
         <>
@@ -71,7 +153,7 @@ export default function Trace({ data, onClose }) {
             before={before}
             after={after}
             selected={selected}
-            select={select}
+            select={selectSpan}
           />
           <p>
             Seçili span · {selected}{" "}
@@ -98,7 +180,7 @@ export default function Trace({ data, onClose }) {
                   <tr
                     key={i}
                     className={selected === n.Span ? "selected" : ""}
-                    onClick={() => select(n.Span)}
+                    onClick={() => selectSpan(n.Span)}
                   >
                     <td>{i}</td>
                     <td>{n.Pred?.join(", ") || "—"}</td>

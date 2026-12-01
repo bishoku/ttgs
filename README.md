@@ -14,7 +14,7 @@ Tarayıcıdan **http://localhost:8080** adresini açın. Compose uygulamayı, Po
 
 1. **Veri seti** ekranında bağlantıyı denetleyin. Mock kaynak için UTC **2025-12-01 00:00:00 → 00:02:00**, TraceQL **{}** ile snapshot oluşturun. Mock her saniyede bir kök üretir. İlk 12 saniye tüm golden örnekleri bir kez kapsar. Sınırdaki ek aday kök başlangıcına göre kapsam dışına alınır.
 2. **Topoloji** ekranında snapshot, küme ve düğüm seçin. Kenar oku çağırandan hedefe yönelir. Bağlı giriş düğmeleri örnek trace’i açar.
-3. **Simülasyon** ekranında hedef **db/test/shop//orders-main** için **3 ms** girin. Tamamlanan senaryoyu sonuç listesinden seçin. Seri DB endpoint’inin P95’i **180 → 300 ms**, bariyerli endpoint’inki **180 → 204 ms**, kontrol endpoint’inki **180 → 180 ms** olur. Sonuç satırındaki **Trace** düğmesi önceki ve yeni kritik yolları gösterir.
+3. **Simülasyon** ekranında hedef **db/test/shop//orders-main** için **3 ms** girin. Tamamlanan senaryoyu sonuç listesinden seçin. Seri DB endpoint’inin P95’i **180 → 300 ms**, bariyerli endpoint’inki **180 → 204 ms**, kontrol endpoint’inki **180 → 180 ms** olur. Sonuç satırından **En çok yavaşlayan isteği aç** düğmesiyle örnek isteğe geçin. **Kritik çağrıları göster** ile seçilen yoldaki çağrıları ve katkılarını inceleyin.
 4. Çalışan Compose yığınında hızlı kabul kontrolü için şu komutu çalıştırın. Yeni bir snapshot ve run oluşturur.
 
 ```sh

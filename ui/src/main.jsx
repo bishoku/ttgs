@@ -111,9 +111,16 @@ function App() {
     J(await request("jobs"));
     F("İş başlatıldı · " + x.id.slice(0, 8));
   };
-  const showTrace = (tid) =>
+  const showTrace = (tid, selection) =>
     action(async () =>
-      T(await request("jobs/" + (run || id) + "/trace/" + tid)),
+      T({
+        ...(await request("jobs/" + (run || id) + "/trace/" + tid)),
+        jobID: run || id,
+        scenario: run
+          ? runs.find((j) => j.ID === run)?.Scenario.Name || run.slice(0, 8)
+          : null,
+        selection,
+      }),
     );
   return (
     <>
@@ -497,7 +504,7 @@ function App() {
             </section>
           </>
         )}
-        {trace && (
+        {trace && trace.jobID === (run || id) && (
           <Trace
             key={trace.trace.Record.Trace}
             data={trace}
@@ -543,7 +550,13 @@ function Rank({ title, rows, inspect }) {
                 <td>{ms(s.WeightedTotal)}</td>
                 <td>{s.CI95?.map(ms).join(" – ") || "—"}</td>
                 <td>
-                  <button onClick={() => inspect(s.Example)}>Trace</button>
+                  <button onClick={() => inspect(s.Example, Name)}>
+                    {s.Delta.P95 === 0 && s.WeightedTotal === 0
+                      ? "Örnek isteği aç"
+                      : title === "İç servis etkisi"
+                        ? "En çok yavaşlayan çağrının isteğini aç"
+                        : "En çok yavaşlayan isteği aç"}
+                  </button>
                 </td>
               </tr>
             ))}
