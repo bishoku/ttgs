@@ -1,0 +1,214 @@
+package tempo
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"ttgs/internal/model"
+	"ttgs/internal/store"
+)
+
+func sortIDs(a []string) { sort.Strings(a) }
+func HexID(s string, size int) (string, bool) {
+	if len(s) == size*2 {
+		_, e := hex.DecodeString(s)
+		return strings.ToLower(s), e == nil
+	}
+	b, e := base64.StdEncoding.DecodeString(s)
+	if e == nil && len(b) == size {
+		return hex.EncodeToString(b), true
+	}
+	return "", false
+}
+
+type Entry struct{ ID, State, SHA256 string }
+type Manifest struct {
+	Version, Source, Tenant string
+	Spec                    Spec
+	Saturated               int
+	Entries                 []Entry
+}
+
+var allowed = map[string]bool{}
+
+func init() {
+	for _, k := range strings.Fields("service.name service.namespace deployment.environment deployment.environment.name cloud.availability_zone ttgs.dc http.route rpc.method db.system.name db.system db.namespace db.name server.address peer.service ttgs.join ttgs.detached ttgs.db.level") {
+		allowed[k] = true
+	}
+}
+func clean(attrs []model.Attr) []model.Attr {
+	out := attrs[:0]
+	for _, a := range attrs {
+		if allowed[a.Key] {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+func (s *Source) fetch(ctx context.Context, dir, id string, p Spec) (Entry, error) {
+	e := Entry{ID: id}
+	cp := filepath.Join(dir, "checkpoint", id+".json")
+	path := filepath.Join(dir, "traces", id+".json.gz")
+	if store.Read(cp, &e) == nil {
+		if e.State != "ok" {
+			return e, nil
+		}
+		if sum, err := store.Sum(path); err == nil && sum == e.SHA256 {
+			return e, nil
+		}
+	}
+	var raw struct {
+		Trace  json.RawMessage `json:"trace"`
+		Status struct {
+			Code any `json:"code"`
+		} `json:"status"`
+	}
+	var body json.RawMessage
+	err := s.get(ctx, "/api/v2/traces/"+id, nil, &body)
+	if errors.Is(err, HTTPError(404)) {
+		e.State = "unavailable"
+	} else if err != nil {
+		return e, err
+	} else {
+		if err = json.Unmarshal(body, &raw); err != nil {
+			return e, err
+		}
+		var t model.Trace
+		if err = json.Unmarshal(body, &t); err != nil {
+			return e, err
+		}
+		if len(t.Batches) == 0 {
+			return e, fmt.Errorf("empty trace payload")
+		}
+		partial := fmt.Sprint(raw.Status.Code)
+		in, root := false, false
+		for bi := range t.Batches {
+			b := &t.Batches[bi]
+			b.Resource.Attributes = clean(b.Resource.Attributes)
+			b.Scopes = append(b.Scopes, b.Old...)
+			b.Old = nil
+			for si := range b.Scopes {
+				for j := range b.Scopes[si].Spans {
+					x := &b.Scopes[si].Spans[j]
+					tid, ok := HexID(x.Trace, 16)
+					if !ok || tid != id {
+						return e, fmt.Errorf("trace identity mismatch")
+					}
+					x.Trace = tid
+					sid, ok := HexID(x.ID, 8)
+					if !ok {
+						return e, fmt.Errorf("invalid span identity")
+					}
+					x.ID = sid
+					if x.Parent != "" {
+						v, ok := HexID(x.Parent, 8)
+						if !ok {
+							return e, fmt.Errorf("invalid parent identity")
+						}
+						x.Parent = v
+						if v == "0000000000000000" {
+							x.Parent = ""
+						}
+					}
+					x.Attributes = clean(x.Attributes)
+					if model.Get(x.Attributes, "db.system", "db.system.name") != "" {
+						x.Name = "db.operation"
+					}
+					if x.Parent == "" {
+						root = true
+						if x.Start/1e9 >= p.Start && x.Start/1e9 < p.End {
+							in = true
+						}
+					}
+				}
+			}
+		}
+		e.State = "ok"
+		if partial != "<nil>" && partial != "0" && partial != "COMPLETE" && partial != "STATUS_COMPLETE" {
+			e.State = "partial"
+		} else if root && !in {
+			e.State = "out-of-range"
+		}
+		if e.State == "ok" {
+			if err = store.Write(path, &t); err != nil {
+				return e, err
+			}
+			e.SHA256, err = store.Sum(path)
+			if err != nil {
+				return e, err
+			}
+		}
+	}
+	return e, store.Write(cp, e)
+}
+func (s *Source) Snapshot(ctx context.Context, dir string, p Spec, workers int, progress func(int, int)) (Manifest, error) {
+	m := Manifest{Version: "1", Source: s.URL, Tenant: s.Tenant, Spec: p}
+	var ids Candidates
+	cp := filepath.Join(dir, "candidates.json")
+	if err := store.Read(cp, &ids); errors.Is(err, os.ErrNotExist) {
+		ids, err = s.Discover(ctx, p)
+		if err != nil {
+			return m, err
+		}
+		if err = store.Write(cp, ids); err != nil {
+			return m, err
+		}
+	} else if err != nil {
+		return m, err
+	}
+	m.Saturated = ids.Saturated
+	m.Entries = make([]Entry, len(ids.IDs))
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	next, done := 0, 0
+	var first error
+	for w := 0; w < max(1, workers); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				mu.Lock()
+				i := next
+				next++
+				mu.Unlock()
+				if i >= len(ids.IDs) || ctx.Err() != nil {
+					return
+				}
+				e, err := s.fetch(ctx, dir, ids.IDs[i], p)
+				mu.Lock()
+				if err != nil {
+					if first == nil {
+						first = err
+						cancel()
+					}
+					mu.Unlock()
+					return
+				}
+				m.Entries[i] = e
+				done++
+				if progress != nil {
+					progress(done, len(ids.IDs))
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if first != nil {
+		return m, first
+	}
+	if ctx.Err() != nil {
+		return m, ctx.Err()
+	}
+	return m, store.Write(filepath.Join(dir, "manifest.json"), m)
+}
