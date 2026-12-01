@@ -1,0 +1,1 @@
+{"go":"go1.27.2","mean_delta_ms":120,"mode":"reused compiled series fixture, in-memory replay and paired aggregate","n":1000000,"nodes":250,"replay_s":3.25970475,"spans":50,"total_s":3.814358458,"workers":8}

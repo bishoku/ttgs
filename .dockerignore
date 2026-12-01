@@ -1,0 +1,7 @@
+.git
+.env
+*.bundle
+data
+**/node_modules
+ui/dist
+**/__pycache__

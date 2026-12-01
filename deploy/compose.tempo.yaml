@@ -1,0 +1,20 @@
+services:
+  app:
+    environment:
+      TEMPO_URL: http://tempo:3200
+      TEMPO_TENANT: ""
+      TEMPO_TOKEN: ""
+    depends_on:
+      seed: {condition: service_completed_successfully}
+  tempo:
+    image: grafana/tempo:2.8.0
+    command: ["-config.file=/etc/tempo-lab.yaml"]
+    volumes:
+      - ./deploy/tempo-lab.yaml:/etc/tempo-lab.yaml:ro
+  seed:
+    image: python:3.12-slim-bookworm
+    depends_on: [tempo]
+    command: ["python3","/seed.py","/fixtures.gz"]
+    volumes:
+      - ./scripts/seed_tempo.py:/seed.py:ro
+      - ./testdata/pilot-traces.ndjson.gz:/fixtures.gz:ro

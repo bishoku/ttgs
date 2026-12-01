@@ -22,3 +22,31 @@ func TestCanonicalCalls(t *testing.T) {
 		t.Fatal("legacy DB")
 	}
 }
+func TestDBWrapperAndIdentity(t *testing.T) {
+	x := fixture.Make(0)
+	db := x.Batches[3]
+	old := db.Scopes[0].Spans[0]
+	parent := old
+	parent.ID = "000000000000ffff"
+	parent.Attributes = append(append([]model.Attr{}, old.Attributes...), model.A("ttgs.db.level", "wrapper"))
+	old.Parent = parent.ID
+	db.Scopes = []model.Scope{{Spans: []model.WireSpan{parent, old}}}
+	x.Batches[3] = db
+	r := Normalize(x)
+	if len(r.Calls) != 41 {
+		t.Fatal("double charge")
+	}
+	x.Batches[4].Resource.Attributes = append([]model.Attr{model.A("service.namespace", "separate")}, x.Batches[4].Resource.Attributes...)
+	span := &x.Batches[5].Scopes[0].Spans[0]
+	span.Attributes = append(span.Attributes, model.A("server.address", "db2"))
+	r = Normalize(x)
+	targets := map[string]bool{}
+	for _, c := range r.Calls {
+		if c.Type == "db" {
+			targets[c.Target] = true
+		}
+	}
+	if len(targets) != 3 {
+		t.Fatal(targets)
+	}
+}

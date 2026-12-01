@@ -9,6 +9,7 @@ import (
 type Edge struct {
 	Source, Target, Type              string
 	Count, Errors, Traces, DurationNS int64
+	DurationBuckets                   [9]int64
 }
 type Network struct {
 	Before, After map[string]string
@@ -48,6 +49,9 @@ func Catalog(m map[EdgeKey]*Edge, r Record) {
 			seen[k] = true
 		}
 		e.DurationNS += c.Duration
+		thresholds := [...]int64{1e6, 5e6, 10e6, 25e6, 50e6, 100e6, 500e6, 1e9}
+		bucket := sort.Search(len(thresholds), func(i int) bool { return c.Duration <= thresholds[i] })
+		e.DurationBuckets[bucket]++
 	}
 }
 func Edges(m map[EdgeKey]*Edge) []Edge {
@@ -68,8 +72,11 @@ func Edges(m map[EdgeKey]*Edge) []Edge {
 	return out
 }
 func validMS(v float64) bool { return v >= 0 && v <= 86400000 && !math.IsNaN(v) }
-func CompileRules(s Scenario, edges []Edge) (map[EdgeKey]Match, error) {
+func CompileRules(s Scenario, edges []Edge, catalogIDs ...string) (map[EdgeKey]Match, error) {
 	ids := map[string]bool{}
+	for _, id := range catalogIDs {
+		ids[id] = true
+	}
 	for _, e := range edges {
 		ids[e.Source] = true
 		ids[e.Target] = true

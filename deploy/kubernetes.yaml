@@ -1,0 +1,41 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: ttgs-data}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 50Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ttgs}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: ttgs}}
+  template:
+    metadata:
+      labels: {app: ttgs}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8080"}
+    spec:
+      securityContext: {fsGroup: 65532}
+      containers:
+        - name: app
+          image: ttgs:pilot
+          imagePullPolicy: IfNotPresent
+          envFrom: [{secretRef: {name: ttgs-config}}]
+          ports: [{name: http, containerPort: 8080}]
+          volumeMounts: [{name: data, mountPath: /data}]
+          readinessProbe: {httpGet: {path: /health, port: http}}
+          resources:
+            requests: {cpu: "500m", memory: 512Mi}
+            limits: {cpu: "8", memory: 24Gi}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: ttgs-data}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: ttgs}
+spec:
+  selector: {app: ttgs}
+  ports: [{name: http, port: 8080, targetPort: http}]

@@ -5,3 +5,5 @@
 - Faz tamamlanırken Go testlerini, ilgili kabul kontrollerini ve varsa frontend build'i çalıştır. Sonucu ve açık kapıları reports altında kaydet, sonra commit oluştur.
 - SQL, bind değerleri ve kaynak token'ları analitik veriye veya loglara yazılmaz. Tenant deployment tarafından sabitlenir.
 - Web frontend için bu aşamada test dosyası eklenmez.
+- Kaynak URL ve tenant değiştirilince yeni veri alanı kullan. Tamamlanmayan job sonuçları yayınlanmaz. Parquet manifestini ve metadata kaydını job bitmeden doğrula.
+- Yayın kontrolünde ana React build ile görselleştirme bundle’ını ayrı ayrı doğrula. Ölçüm raporunda HTTP handler, container, tarayıcı ve gerçek pilot sonuçlarının koşullarını yaz.

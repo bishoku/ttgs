@@ -43,6 +43,8 @@ func main() {
 	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	s := &tempo.Source{URL: base, Tenant: tenant, Token: os.Getenv("TEMPO_TOKEN"), Client: client, Rate: number("TEMPO_RATE", 50)}
 	app := api.New(dir, env("UI_DIR", "ui/dist"), s, number("FETCH_WORKERS", 16))
+	app.CompileWorkers = number("COMPILE_WORKERS", 4)
+	app.ReplayWorkers = number("REPLAY_WORKERS", 4)
 	if script := os.Getenv("ANALYTICS_SCRIPT"); script != "" {
 		app.Export = func(ctx context.Context, path string, j api.Job) error {
 			cmd := exec.CommandContext(ctx, "python3", script, path)

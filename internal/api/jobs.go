@@ -14,6 +14,7 @@ import (
 	"sort"
 	"sync"
 	"time"
+	"ttgs/internal/batch"
 	"ttgs/internal/engine"
 	"ttgs/internal/model"
 	"ttgs/internal/store"
@@ -30,19 +31,20 @@ type Job struct {
 	Started, Updated                                time.Time
 }
 type App struct {
-	Dir, UI string
-	Source  *tempo.Source
-	Workers int
-	mu      sync.Mutex
-	active  map[string]context.CancelFunc
-	slots   chan struct{}
-	Export  func(context.Context, string, Job) error
+	Dir, UI                       string
+	Source                        *tempo.Source
+	Workers                       int
+	CompileWorkers, ReplayWorkers int
+	mu                            sync.Mutex
+	active                        map[string]context.CancelFunc
+	slots                         chan struct{}
+	Export                        func(context.Context, string, Job) error
 }
 
 var ident = regexp.MustCompile("^[a-f0-9]{32}$")
 
 func New(dir, ui string, s *tempo.Source, workers int) *App {
-	return &App{Dir: dir, UI: ui, Source: s, Workers: workers, active: map[string]context.CancelFunc{}, slots: make(chan struct{}, 2)}
+	return &App{Dir: dir, UI: ui, Source: s, Workers: workers, CompileWorkers: 4, ReplayWorkers: 4, active: map[string]context.CancelFunc{}, slots: make(chan struct{}, 2)}
 }
 func nodeKey(s string) string       { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 func (a *App) dir(id string) string { return filepath.Join(a.Dir, id) }
@@ -95,6 +97,9 @@ func (a *App) launch(id string) error {
 	if e != nil {
 		return e
 	}
+	if j.Engine != Version || j.Tenant != a.Source.Tenant {
+		return fmt.Errorf("incompatible job engine or tenant")
+	}
 	if _, ok := a.active[id]; ok || j.State == "complete" {
 		return fmt.Errorf("job already active or complete")
 	}
@@ -136,7 +141,7 @@ func (a *App) launch(id string) error {
 		if err != nil {
 			j.State = "failed"
 			j.Error = err.Error()
-			if errors.Is(err, context.Canceled) {
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 				j.State = "canceled"
 			}
 		}
@@ -159,42 +164,87 @@ type Artifact struct {
 	Record engine.Record
 	DAG    engine.DAG
 }
+type IngestionStats struct {
+	Fetched, Spans, CompressedBytes int64
+	ElapsedMS                       int64
+	TracesPerSecond, BytesPerSpan   float64
+	SaturatedWindows                int
+}
 type Index struct {
-	Edges     []engine.Edge
-	Quality   map[string]int
-	Coverage  map[string]int
-	Endpoints map[string]map[string]int
-	Examples  map[string]string
+	Nodes           []string
+	Ingestion       IngestionStats
+	Strata          map[string]*Stratum
+	Edges           []engine.Edge
+	Quality         map[string]int
+	Coverage        map[string]int
+	Endpoints       map[string]map[string]int
+	Examples        map[string]string
+	EndpointsByNode map[string]map[string]string
 }
 
 func (a *App) dataset(ctx context.Context, j Job, progress func(int, int)) error {
 	dir := a.dir(j.ID)
+	start := time.Now()
 	m, e := a.Source.Snapshot(ctx, dir, j.Spec, a.Workers, progress)
 	if e != nil {
 		return e
 	}
 	index := Index{Quality: map[string]int{}, Coverage: map[string]int{}, Endpoints: map[string]map[string]int{}, Examples: map[string]string{}}
-	edges := map[engine.EdgeKey]*engine.Edge{}
-	for i, entry := range m.Entries {
-		if e := ctx.Err(); e != nil {
-			return e
+	index.Ingestion.ElapsedMS = time.Since(start).Milliseconds()
+	index.Ingestion.SaturatedWindows = m.Saturated
+	for _, entry := range m.Entries {
+		if entry.State == "ok" {
+			index.Ingestion.Fetched++
 		}
-		index.Coverage[entry.State]++
+	}
+	if index.Ingestion.ElapsedMS > 0 {
+		index.Ingestion.TracesPerSecond = 1000 * float64(index.Ingestion.Fetched) / float64(index.Ingestion.ElapsedMS)
+	}
+	index.EndpointsByNode = map[string]map[string]string{}
+	index.Strata, e = selectCohort(ctx, dir, &m)
+	if e != nil {
+		return e
+	}
+	if e = store.Write(filepath.Join(dir, "manifest.json"), m); e != nil {
+		return e
+	}
+	nodes := map[string]bool{}
+	edges := map[engine.EdgeKey]*engine.Edge{}
+	work := func(entry tempo.Entry) (Artifact, error) {
 		if entry.State != "ok" {
-			continue
+			return Artifact{}, nil
 		}
 		var x model.Trace
-		if e := store.Read(filepath.Join(dir, "traces", entry.ID+".json.gz"), &x); e != nil {
-			return e
+		if err := store.Read(filepath.Join(dir, "traces", entry.ID+".json.gz"), &x); err != nil {
+			return Artifact{}, err
 		}
 		r := engine.Normalize(x)
-		d := engine.Compile(r)
+		v := Artifact{r, engine.Compile(r)}
+		return v, store.Write(filepath.Join(dir, "compiled", entry.ID+".json.gz"), v)
+	}
+	e = batch.Ordered(ctx, m.Entries, a.CompileWorkers, work, func(i int, entry tempo.Entry, v Artifact) {
+		progress(i+1, len(m.Entries))
+		index.Coverage[entry.State]++
+		if entry.State != "ok" {
+			return
+		}
+		r, d := v.Record, v.DAG
+		for _, s := range r.Spans {
+			nodes[s.Service] = true
+		}
+		index.Ingestion.Spans += int64(len(r.Spans))
+		if st, err := os.Stat(filepath.Join(dir, "traces", entry.ID+".json.gz")); err == nil {
+			index.Ingestion.CompressedBytes += st.Size()
+		}
 		for k, n := range r.Quality {
 			index.Quality[k] += n
 		}
 		state := d.Reason
 		if state == "" {
 			state = "eligible"
+			index.Strata[entry.Stratum].Eligible++
+		} else {
+			index.Strata[entry.Stratum].Excluded++
 		}
 		if index.Endpoints[r.Endpoint] == nil {
 			index.Endpoints[r.Endpoint] = map[string]int{}
@@ -203,13 +253,32 @@ func (a *App) dataset(ctx context.Context, j Job, progress func(int, int)) error
 		if _, ok := index.Examples[r.Endpoint]; !ok {
 			index.Examples[r.Endpoint] = entry.ID
 		}
-		engine.Catalog(edges, r)
-		if e = store.Write(filepath.Join(dir, "compiled", entry.ID+".json.gz"), Artifact{r, d}); e != nil {
-			return e
+		for _, call := range r.Calls {
+			for _, key := range []string{call.Source, call.Target} {
+				if index.EndpointsByNode[key] == nil {
+					index.EndpointsByNode[key] = map[string]string{}
+				}
+				if index.EndpointsByNode[key][r.Endpoint] == "" {
+					index.EndpointsByNode[key][r.Endpoint] = entry.ID
+				}
+			}
 		}
-		progress(i+1, len(m.Entries))
+		engine.Catalog(edges, r)
+	})
+	if e != nil {
+		return e
+	}
+	if index.Ingestion.Spans > 0 {
+		index.Ingestion.BytesPerSpan = float64(index.Ingestion.CompressedBytes) / float64(index.Ingestion.Spans)
 	}
 	index.Edges = engine.Edges(edges)
+	for _, e := range index.Edges {
+		nodes[e.Target] = true
+	}
+	for n := range nodes {
+		index.Nodes = append(index.Nodes, n)
+	}
+	sort.Strings(index.Nodes)
 	if e := writeNeighbors(dir, index.Edges); e != nil {
 		return e
 	}
@@ -224,7 +293,14 @@ type Row struct {
 	Reason   string
 }
 type DB struct{ Calls, Matched, Critical int }
+type EdgeImpact struct {
+	Source, Target string
+	AdditionalMS   float64
+	Rule           int
+}
 type Report struct {
+	EdgeImpacts                                        []EdgeImpact
+	WeightedEndpoints                                  []engine.Ranking
 	Dataset, ManifestHash, Engine, ScenarioHash, Scope string
 	ElapsedMS                                          int64
 	Overall                                            engine.Stats
@@ -248,7 +324,7 @@ func (a *App) run(ctx context.Context, j Job, progress func(int, int)) error {
 	if e := store.Read(manifest, &m); e != nil {
 		return e
 	}
-	rules, e := engine.CompileRules(j.Scenario, index.Edges)
+	rules, e := engine.CompileRules(j.Scenario, index.Edges, index.Nodes...)
 	if e != nil {
 		return e
 	}
@@ -258,6 +334,14 @@ func (a *App) run(ctx context.Context, j Job, progress func(int, int)) error {
 	}
 	b, _ := json.Marshal(j.Scenario)
 	rep := Report{Dataset: j.Dataset, ManifestHash: hash, Engine: Version, ScenarioHash: fmt.Sprintf("%x", sha256.Sum256(b)), Scope: "observed cohort, unit weights", Hits: map[int]int{}, Excluded: map[string]int{}, DB: map[string]DB{}, Blocks: map[string]int{}}
+	for _, edge := range index.Edges {
+		if rule, ok := rules[engine.EdgeKey{Source: edge.Source, Target: edge.Target, Type: edge.Type}]; ok {
+			rep.EdgeImpacts = append(rep.EdgeImpacts, EdgeImpact{edge.Source, edge.Target, float64(rule.NS) / 1e6, rule.Rule})
+		}
+	}
+	if m.Spec.PerStratum > 0 {
+		rep.Scope = "observed cohort, stratum N/n weights"
+	}
 	for i := range j.Scenario.Rules {
 		rep.Hits[i] = 0
 	}
@@ -265,26 +349,35 @@ func (a *App) run(ctx context.Context, j Job, progress func(int, int)) error {
 	endpoints := map[string][]engine.Sample{}
 	entries := map[string][]engine.Sample{}
 	services := map[string][]engine.Sample{}
-	for i, entry := range m.Entries {
-		if e := ctx.Err(); e != nil {
-			return e
-		}
+	work := func(entry tempo.Entry) (Row, error) {
+		var e error
 		if entry.State != "ok" {
-			rep.Excluded[entry.State]++
-			continue
+			return Row{Reason: entry.State}, nil
 		}
 		path := filepath.Join(a.dir(j.ID), "results", entry.ID+".json.gz")
 		var row Row
 		if e = store.Read(path, &row); e != nil {
 			var x Artifact
 			if e = store.Read(filepath.Join(dir, "compiled", entry.ID+".json.gz"), &x); e != nil {
-				return e
+				return Row{}, e
 			}
 			row = analyze(x, rules)
+			if entry.Weight > 0 {
+				row.Sample.W = entry.Weight
+				for k, rows := range row.Internal {
+					for i := range rows {
+						rows[i].W = entry.Weight
+					}
+					row.Internal[k] = rows
+				}
+			}
 			if e = store.Write(path, row); e != nil {
-				return e
+				return Row{}, e
 			}
 		}
+		return row, nil
+	}
+	e = batch.Ordered(ctx, m.Entries, a.ReplayWorkers, work, func(i int, entry tempo.Entry, row Row) {
 		if row.Reason != "" {
 			rep.Excluded[row.Reason]++
 		} else {
@@ -309,9 +402,16 @@ func (a *App) run(ctx context.Context, j Job, progress func(int, int)) error {
 			}
 		}
 		progress(i+1, len(m.Entries))
+	})
+	if e != nil {
+		return e
 	}
 	rep.Overall = engine.Summarize(samples, true)
 	rep.Endpoints = engine.Rank(endpoints, true)
+	rep.WeightedEndpoints = append([]engine.Ranking{}, rep.Endpoints...)
+	sort.SliceStable(rep.WeightedEndpoints, func(i, j int) bool {
+		return rep.WeightedEndpoints[i].Stats.WeightedTotal > rep.WeightedEndpoints[j].Stats.WeightedTotal
+	})
 	rep.Services = engine.Rank(services, false)
 	rep.Entries = engine.Rank(entries, true)
 	rep.ElapsedMS = time.Since(start).Milliseconds()

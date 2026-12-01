@@ -58,7 +58,18 @@ func Read(path string, v any) error {
 		defer z.Close()
 		r = z
 	}
-	return json.NewDecoder(r).Decode(v)
+	decoder := json.NewDecoder(r)
+	if e := decoder.Decode(v); e != nil {
+		return e
+	}
+	var tail any
+	if err := decoder.Decode(&tail); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("unexpected trailing value")
+		}
+		return err
+	}
+	return nil
 }
 func Sum(path string) (string, error) {
 	f, e := os.Open(path)

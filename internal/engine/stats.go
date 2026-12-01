@@ -21,6 +21,7 @@ type Stats struct {
 	Percent                                         *float64
 	Baseline, Simulated, Delta                      Distribution
 	CI95                                            []float64
+	StableWindows                                   *bool
 	Example                                         string
 }
 
@@ -80,31 +81,70 @@ func Summarize(a []Sample, ci bool) Stats {
 	s.P95Change = s.Simulated.P95 - s.Baseline.P95
 	if ci {
 		s.CI95 = bootstrap(a)
+		if len(s.CI95) == 2 {
+			s.StableWindows = stableWindows(a, s)
+		}
 	}
 	return s
 }
+
+// Resample whole calendar blocks. Sort the two distributions once and change
+// only block multiplicities for each paired bootstrap draw.
+type observation struct {
+	value, weight float64
+	block         int
+}
+
 func bootstrap(a []Sample) []float64 {
-	blocks := map[int64][]Sample{}
-	var keys []int64
+	keys := make([]int64, 0)
+	seen := map[int64]bool{}
 	for _, p := range a {
-		if _, ok := blocks[p.Block]; !ok {
+		if !seen[p.Block] {
+			seen[p.Block] = true
 			keys = append(keys, p.Block)
 		}
-		blocks[p.Block] = append(blocks[p.Block], p)
 	}
 	if len(keys) < 5 {
 		return nil
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	index := map[int64]int{}
+	for i, k := range keys {
+		index[k] = i
+	}
+	before, after := make([]observation, len(a)), make([]observation, len(a))
+	weights := make([]float64, len(keys))
+	for i, p := range a {
+		k := index[p.Block]
+		before[i] = observation{p.B, p.W, k}
+		after[i] = observation{p.S, p.W, k}
+		weights[k] += p.W
+	}
+	for _, arr := range [][]observation{before, after} {
+		sort.Slice(arr, func(i, j int) bool { return arr[i].value < arr[j].value })
+	}
+	counts := make([]int, len(keys))
+	quantile := func(arr []observation, target float64) float64 {
+		var sum float64
+		for _, p := range arr {
+			sum += p.weight * float64(counts[p.block])
+			if sum >= target {
+				return p.value
+			}
+		}
+		return arr[len(arr)-1].value
+	}
 	rng := rand.New(rand.NewSource(42))
 	d := make([]float64, 200)
-	sample := make([]Sample, 0, len(a))
 	for i := range d {
-		sample = sample[:0]
+		clear(counts)
+		var w float64
 		for range keys {
-			sample = append(sample, blocks[keys[rng.Intn(len(keys))]]...)
+			k := rng.Intn(len(keys))
+			counts[k]++
+			w += weights[k]
 		}
-		d[i] = Summarize(sample, false).P95Change
+		d[i] = quantile(after, .95*w) - quantile(before, .95*w)
 	}
 	sort.Float64s(d)
 	return []float64{d[4], d[194]}
@@ -128,4 +168,35 @@ func Rank(groups map[string][]Sample, ci bool) []Ranking {
 		return a.Stats.P95Change > b.Stats.P95Change
 	})
 	return out
+}
+
+// This numerical stop signal covers the last two hourly extensions. Traffic-cycle
+// coverage and rare path representation are independent operational decisions.
+func stableWindows(a []Sample, s Stats) *bool {
+	var times []int64
+	seen := map[int64]bool{}
+	for _, p := range a {
+		if !seen[p.Block] {
+			times = append(times, p.Block)
+			seen[p.Block] = true
+		}
+	}
+	if len(times) < 3 {
+		return nil
+	}
+	sort.Slice(times, func(i, j int) bool { return times[i] < times[j] })
+	ok := (s.CI95[1]-s.CI95[0])/2 <= math.Max(2, math.Abs(s.P95Change)*.1)
+	prev := s.P95Change
+	for i := 1; i <= 2; i++ {
+		var prefix []Sample
+		for _, p := range a {
+			if p.Block < times[len(times)-i] {
+				prefix = append(prefix, p)
+			}
+		}
+		q := Summarize(prefix, false).P95Change
+		ok = ok && math.Abs(prev-q) <= math.Max(1, .05*math.Abs(q))
+		prev = q
+	}
+	return &ok
 }

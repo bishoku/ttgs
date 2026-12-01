@@ -97,7 +97,7 @@ func Normalize(t model.Trace) Record {
 				r.Quality["multiple-roots"]++
 			} else {
 				r.Root = id
-				r.Endpoint = x.Op
+				r.Endpoint = x.Service + " · " + x.Op
 			}
 		} else if _, ok := r.Spans[x.Parent]; !ok {
 			r.Quality["orphan"]++
@@ -111,6 +111,16 @@ func Normalize(t model.Trace) Record {
 	}
 	for _, id := range ids {
 		x := r.Spans[id]
+		if x.Kind == "SERVER" && x.Parent != "" {
+			parent, ok := r.Spans[x.Parent]
+			if !ok || (parent.Kind != "CLIENT" && parent.Service != x.Service) {
+				source := parent.Service
+				if !ok {
+					source = "unknown"
+				}
+				r.Calls = append(r.Calls, Call{ID: x.ID, Server: x.ID, Source: source, Target: x.Service, Type: "rpc", Failed: x.Failed, Duration: x.End - x.Start})
+			}
+		}
 		if x.Kind != "CLIENT" || x.Wrapper {
 			continue
 		}

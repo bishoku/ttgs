@@ -11,15 +11,19 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"ttgs/internal/batch"
 )
 
 type Source struct {
-	URL, Tenant, Token string
-	Client             *http.Client
-	Rate               int
-	mu                 sync.Mutex
-	next               time.Time
+	URL, Tenant, Token                   string
+	Client                               *http.Client
+	Rate                                 int
+	mu                                   sync.Mutex
+	next                                 time.Time
+	throttledUntil                       time.Time
+	Requests, Retries, Errors, LatencyNS atomic.Uint64
 }
 type HTTPError int
 
@@ -32,7 +36,11 @@ func (s *Source) get(ctx context.Context, path string, query url.Values, out any
 		if slot.Before(now) {
 			slot = now
 		}
-		s.next = slot.Add(time.Second / time.Duration(max(1, s.Rate)))
+		rate := max(1, s.Rate)
+		if now.Before(s.throttledUntil) {
+			rate = max(1, rate/2)
+		}
+		s.next = slot.Add(time.Second / time.Duration(rate))
 		s.mu.Unlock()
 		if err := pause(ctx, time.Until(slot)); err != nil {
 			return err
@@ -48,7 +56,16 @@ func (s *Source) get(ctx context.Context, path string, query url.Values, out any
 		if s.Token != "" {
 			req.Header.Set("Authorization", "Bearer "+s.Token)
 		}
+		start := time.Now()
+		s.Requests.Add(1)
+		if i > 0 {
+			s.Retries.Add(1)
+		}
 		resp, e := s.Client.Do(req)
+		s.LatencyNS.Add(uint64(time.Since(start)))
+		if e != nil || resp.StatusCode >= 400 {
+			s.Errors.Add(1)
+		}
 		delay := time.Duration((1<<i)*100+rand.Intn(100)) * time.Millisecond
 		if e == nil {
 			if resp.StatusCode == 200 {
@@ -60,6 +77,11 @@ func (s *Source) get(ctx context.Context, path string, query url.Values, out any
 			e = HTTPError(resp.StatusCode)
 			if resp.StatusCode != 429 && resp.StatusCode < 500 {
 				return e
+			}
+			if resp.StatusCode == 429 {
+				s.mu.Lock()
+				s.throttledUntil = time.Now().Add(30 * time.Second)
+				s.mu.Unlock()
 			}
 			v := resp.Header.Get("Retry-After")
 			if n, err := strconv.Atoi(v); err == nil {
@@ -95,6 +117,7 @@ type Spec struct {
 	Start, End int64
 	Query      string
 	Limit      int
+	PerStratum int
 }
 type Candidates struct {
 	IDs       []string
@@ -106,40 +129,52 @@ func (s *Source) Discover(ctx context.Context, p Spec) (Candidates, error) {
 	if p.Start < 0 || p.End <= p.Start || p.Limit < 1 {
 		return out, fmt.Errorf("invalid window or limit")
 	}
+	var windows []int64
+	for a := p.Start; a < p.End; a += 300 {
+		windows = append(windows, a)
+	}
 	seen := map[string]bool{}
-	var visit func(int64, int64) error
-	visit = func(a, b int64) error {
-		var page struct{ Traces []struct{ TraceID string } }
-		q := url.Values{"start": {strconv.FormatInt(a, 10)}, "end": {strconv.FormatInt(b-1, 10)}, "limit": {strconv.Itoa(p.Limit)}, "q": {p.Query}}
-		if err := s.get(ctx, "/api/search", q, &page); err != nil {
-			return err
-		}
-		if len(page.Traces) >= p.Limit {
-			if b-a > 1 {
-				mid := a + (b-a)/2
-				if e := visit(a, mid); e != nil {
-					return e
+	work := func(start int64) (Candidates, error) {
+		var part Candidates
+		var visit func(int64, int64) error
+		visit = func(a, b int64) error {
+			var page struct{ Traces []struct{ TraceID string } }
+			q := url.Values{"start": {strconv.FormatInt(a, 10)}, "end": {strconv.FormatInt(b, 10)}, "limit": {strconv.Itoa(p.Limit)}, "q": {p.Query}}
+			if err := s.get(ctx, "/api/search", q, &page); err != nil {
+				return err
+			}
+			if len(page.Traces) >= p.Limit {
+				if b-a > 1 {
+					mid := a + (b-a)/2
+					if e := visit(a, mid); e != nil {
+						return e
+					}
+					return visit(mid, b)
 				}
-				return visit(mid, b)
+				part.Saturated++
 			}
-			out.Saturated++
+			for _, r := range page.Traces {
+				id, ok := HexID(r.TraceID, 16)
+				if !ok {
+					return fmt.Errorf("invalid search trace ID")
+				}
+				part.IDs = append(part.IDs, id)
+			}
+			return nil
 		}
-		for _, r := range page.Traces {
-			id, ok := HexID(r.TraceID, 16)
-			if !ok {
-				return fmt.Errorf("invalid search trace ID")
-			}
+		err := visit(start, min(start+300, p.End))
+		return part, err
+	}
+	if e := batch.Ordered(ctx, windows, 4, work, func(_ int, _ int64, part Candidates) {
+		out.Saturated += part.Saturated
+		for _, id := range part.IDs {
 			if !seen[id] {
 				seen[id] = true
 				out.IDs = append(out.IDs, id)
 			}
 		}
-		return nil
-	}
-	for a := p.Start; a < p.End; a += 300 {
-		if e := visit(a, min(a+300, p.End)); e != nil {
-			return out, e
-		}
+	}); e != nil {
+		return out, e
 	}
 	sortIDs(out.IDs)
 	return out, nil

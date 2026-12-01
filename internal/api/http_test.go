@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 	"ttgs/internal/fixture"
@@ -19,7 +20,16 @@ func (t localTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return w.Result(), nil
 }
 func TestPilotWorkflow(t *testing.T) {
-	a := New(t.TempDir(), "", &tempo.Source{URL: "http://fixture", Tenant: "pilot", Rate: 100000, Client: &http.Client{Transport: localTransport{fixture.Handler(12)}}}, 4)
+	dir := t.TempDir()
+	if parent := os.Getenv("TTGS_PILOT_OUTPUT"); parent != "" {
+		var err error
+		dir, err = os.MkdirTemp(parent, "ttgs-pilot-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("pilot artifacts %s", dir)
+	}
+	a := New(dir, "", &tempo.Source{URL: "http://fixture", Tenant: "pilot", Rate: 100000, Client: &http.Client{Transport: localTransport{fixture.Handler(12)}}}, 4)
 	h := a.Handler()
 	call := func(method, path string, body any, want int, out any) {
 		t.Helper()
@@ -81,6 +91,20 @@ func TestPilotWorkflow(t *testing.T) {
 		call("GET", "/api/jobs/"+id+"/report", nil, 200, &rep)
 		if rep.Overall.N != 11 || rep.Excluded["orphan"] != 1 || rep.Overall.Delta.P95 != float64(i)*120 {
 			t.Fatal(rep.Overall, rep.Excluded)
+		}
+		if i == 1 {
+			expected := map[string]float64{"test/shop/gateway · /serial-db": 120, "test/shop/gateway · /barriers": 24, "test/shop/gateway · /parallel-db": 3, "test/shop/gateway · /control": 0}
+			for _, v := range rep.Endpoints {
+				if want, ok := expected[v.Name]; ok {
+					if v.Stats.P95Change != want {
+						t.Fatal(v.Name, v.Stats.P95Change, want)
+					}
+					delete(expected, v.Name)
+				}
+			}
+			if len(expected) != 0 {
+				t.Fatal("missing endpoint", expected)
+			}
 		}
 		call("GET", "/api/jobs/"+id+"/trace/"+rep.Overall.Example, nil, 200, nil)
 	}

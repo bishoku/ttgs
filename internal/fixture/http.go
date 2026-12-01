@@ -35,7 +35,7 @@ func Handler(count int) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"trace": Make(int(n - 1))})
+		json.NewEncoder(w).Encode(map[string]any{"trace": Make(int(n - 1)), "status": "COMPLETE"})
 	})
 	return mux
 }

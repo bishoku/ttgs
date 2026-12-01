@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -18,7 +19,8 @@ import (
 
 func sortIDs(a []string) { sort.Strings(a) }
 func HexID(s string, size int) (string, bool) {
-	if len(s) == size*2 {
+	if len(s) > 0 && len(s) <= size*2 && strings.Trim(s, "0123456789abcdefABCDEF") == "" {
+		s = strings.Repeat("0", size*2-len(s)) + s
 		_, e := hex.DecodeString(s)
 		return strings.ToLower(s), e == nil
 	}
@@ -29,7 +31,10 @@ func HexID(s string, size int) (string, bool) {
 	return "", false
 }
 
-type Entry struct{ ID, State, SHA256 string }
+type Entry struct {
+	ID, State, SHA256, Stratum string
+	Weight                     float64
+}
 type Manifest struct {
 	Version, Source, Tenant string
 	Spec                    Spec
@@ -44,10 +49,28 @@ func init() {
 		allowed[k] = true
 	}
 }
+
+var sqlOperation = regexp.MustCompile(`(?i)^\s*(?:select|insert|update|delete|merge|with|begin|call|alter|create|drop|truncate|explain|execute)\s`)
+
+func safeOperation(s model.WireSpan) string {
+	if model.Get(s.Attributes, "db.system", "db.system.name") != "" || sqlOperation.MatchString(s.Name) {
+		return "db.operation"
+	}
+	if route := model.Get(s.Attributes, "http.route", "rpc.method"); route != "" {
+		return strings.SplitN(route, "?", 2)[0]
+	}
+	if strings.ContainsAny(s.Name, "/?") {
+		return "untemplated-request"
+	}
+	return s.Name
+}
 func clean(attrs []model.Attr) []model.Attr {
 	out := attrs[:0]
 	for _, a := range attrs {
 		if allowed[a.Key] {
+			if a.Key == "http.route" {
+				a.Value.String = strings.SplitN(a.Value.String, "?", 2)[0]
+			}
 			out = append(out, a)
 		}
 	}
@@ -67,13 +90,13 @@ func (s *Source) fetch(ctx context.Context, dir, id string, p Spec) (Entry, erro
 	}
 	var raw struct {
 		Trace  json.RawMessage `json:"trace"`
-		Status struct {
-			Code any `json:"code"`
-		} `json:"status"`
+		Status any             `json:"status"`
 	}
 	var body json.RawMessage
 	err := s.get(ctx, "/api/v2/traces/"+id, nil, &body)
-	if errors.Is(err, HTTPError(404)) {
+	if errors.Is(err, HTTPError(206)) {
+		e.State = "partial"
+	} else if errors.Is(err, HTTPError(404)) {
 		e.State = "unavailable"
 	} else if err != nil {
 		return e, err
@@ -88,7 +111,7 @@ func (s *Source) fetch(ctx context.Context, dir, id string, p Spec) (Entry, erro
 		if len(t.Batches) == 0 {
 			return e, fmt.Errorf("empty trace payload")
 		}
-		partial := fmt.Sprint(raw.Status.Code)
+		partial := fmt.Sprint(raw.Status)
 		in, root := false, false
 		for bi := range t.Batches {
 			b := &t.Batches[bi]
@@ -119,9 +142,7 @@ func (s *Source) fetch(ctx context.Context, dir, id string, p Spec) (Entry, erro
 						}
 					}
 					x.Attributes = clean(x.Attributes)
-					if model.Get(x.Attributes, "db.system", "db.system.name") != "" {
-						x.Name = "db.operation"
-					}
+					x.Name = safeOperation(*x)
 					if x.Parent == "" {
 						root = true
 						if x.Start/1e9 >= p.Start && x.Start/1e9 < p.End {

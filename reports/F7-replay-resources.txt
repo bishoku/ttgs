@@ -1,0 +1,5 @@
+platform=darwin-arm64
+wall_s=4.494809
+user_s=25.073504
+system_s=1.628021
+maxrss_bytes=836812800

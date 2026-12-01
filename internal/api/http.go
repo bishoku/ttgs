@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"time"
 	"ttgs/internal/engine"
@@ -79,7 +80,7 @@ func (a *App) startDataset(r *http.Request) (any, error) {
 	if s.Limit == 0 {
 		s.Limit = 1000
 	}
-	if s.Start < 0 || s.End > s.Start+366*86400 || s.End <= s.Start || s.Limit < 1 || s.Limit > 10000 {
+	if s.Start < 0 || s.End > s.Start+366*86400 || s.End <= s.Start || s.Limit < 1 || s.Limit > 10000 || s.PerStratum < 0 {
 		return nil, fail(400, "invalid UTC window or search limit")
 	}
 	id, e := a.Start(Job{Kind: "dataset", Spec: s})
@@ -100,7 +101,7 @@ func (a *App) startRun(r *http.Request) (any, error) {
 	if e := store.Read(filepath.Join(a.dir(p.Dataset), "index.json"), &x); e != nil {
 		return nil, e
 	}
-	if _, e := engine.CompileRules(p.Scenario, x.Edges); e != nil {
+	if _, e := engine.CompileRules(p.Scenario, x.Edges, x.Nodes...); e != nil {
 		return nil, fail(400, e.Error())
 	}
 	id, e := a.Start(Job{Kind: "run", Dataset: p.Dataset, Scenario: p.Scenario})
@@ -129,11 +130,13 @@ func (a *App) trace(r *http.Request) (any, error) {
 		if e = store.Read(filepath.Join(a.dir(ds), "index.json"), &idx); e != nil {
 			return nil, e
 		}
-		rules, e := engine.CompileRules(j.Scenario, idx.Edges)
+		rules, e := engine.CompileRules(j.Scenario, idx.Edges, idx.Nodes...)
 		if e != nil {
 			return nil, e
 		}
-		out["outcome"] = engine.Simulate(x.Record, x.DAG, rules)
+		o := engine.Simulate(x.Record, x.DAG, rules)
+		out["outcome"] = o
+		out["contexts"] = engine.Contexts(x.Record, x.DAG, o)
 	}
 	return out, nil
 }
@@ -185,6 +188,9 @@ func (a *App) Handler() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, "ok") })
 	m.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		var memory runtime.MemStats
+		runtime.ReadMemStats(&memory)
+		fmt.Fprintf(w, "ttgs_heap_bytes %d\nttgs_tempo_requests_total %d\nttgs_tempo_retries_total %d\nttgs_tempo_errors_total %d\nttgs_tempo_request_seconds_sum %g\n", memory.Alloc, a.Source.Requests.Load(), a.Source.Retries.Load(), a.Source.Errors.Load(), float64(a.Source.LatencyNS.Load())/1e9)
 		counts := map[string]int{}
 		for _, j := range a.List() {
 			counts[j.State]++

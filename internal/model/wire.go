@@ -73,3 +73,23 @@ func (t *Trace) UnmarshalJSON(b []byte) error {
 	}
 	return nil
 }
+
+// UnmarshalJSON accepts protobuf JSON's quoted 64-bit timestamps and integer
+// timestamps from compatible exporters without converting them through float64.
+func (s *WireSpan) UnmarshalJSON(data []byte) error {
+	type alias WireSpan
+	value := struct {
+		*alias
+		Start json.Number `json:"startTimeUnixNano"`
+		End   json.Number `json:"endTimeUnixNano"`
+	}{alias: (*alias)(s)}
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	var err error
+	if s.Start, err = value.Start.Int64(); err != nil {
+		return err
+	}
+	s.End, err = value.End.Int64()
+	return err
+}
