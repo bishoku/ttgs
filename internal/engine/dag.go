@@ -1,0 +1,210 @@
+package engine
+
+import (
+	"fmt"
+	"sort"
+)
+
+type Node struct {
+	Span, Service, Op, Role, Charge string
+	NS                              int64
+	Pred                            []int
+}
+type Interval struct{ First, Last int }
+type DAG struct {
+	Nodes    []Node
+	Response int
+	Bounds   map[string]Interval
+	Observed int64
+	Reason   string
+}
+type Replay struct {
+	NS            int64
+	Path          []int
+	Finish, Slack []int64
+	Ties          map[int][]int
+}
+
+func (d DAG) Replay(extra map[string]int64) Replay {
+	n := len(d.Nodes)
+	r := Replay{Finish: make([]int64, n), Slack: make([]int64, n), Ties: map[int][]int{}}
+	parent := make([]int, n)
+	weight := make([]int64, n)
+	for i, v := range d.Nodes {
+		p := -1
+		for _, j := range v.Pred {
+			if p < 0 || r.Finish[j] > r.Finish[p] {
+				p = j
+			}
+		}
+		parent[i] = p
+		if p >= 0 {
+			r.Finish[i] = r.Finish[p]
+			for _, j := range v.Pred {
+				if j != p && r.Finish[j] == r.Finish[p] {
+					r.Ties[i] = append(r.Ties[i], j)
+				}
+			}
+		}
+		add := extra[v.Charge]
+		switch v.Role {
+		case "request":
+			add /= 2
+		case "response":
+			add -= add / 2
+		case "db":
+		default:
+			add = 0
+		}
+		weight[i] = v.NS + add
+		r.Finish[i] += weight[i]
+	}
+	r.NS = r.Finish[d.Response]
+	for p := d.Response; p >= 0; p = parent[p] {
+		r.Path = append(r.Path, p)
+	}
+	for i, j := 0, len(r.Path)-1; i < j; i, j = i+1, j-1 {
+		r.Path[i], r.Path[j] = r.Path[j], r.Path[i]
+	}
+	latest := make([]int64, n)
+	for i := range latest {
+		latest[i] = r.NS
+	}
+	for i := n - 1; i >= 0; i-- {
+		r.Slack[i] = latest[i] - r.Finish[i]
+		for _, p := range d.Nodes[i].Pred {
+			latest[p] = min(latest[p], latest[i]-weight[i])
+		}
+	}
+	return r
+}
+
+type compiler struct {
+	d        DAG
+	r        Record
+	children map[string][]Span
+	calls    map[string]Call
+}
+
+func Compile(r Record) DAG {
+	c := compiler{d: DAG{Bounds: map[string]Interval{}}, r: r, children: map[string][]Span{}, calls: map[string]Call{}}
+	for _, k := range []string{"conflict", "negative", "multiple-roots", "orphan", "ambiguous-server"} {
+		if r.Quality[k] > 0 {
+			c.d.Reason = k
+			return c.d
+		}
+	}
+	for _, x := range r.Spans {
+		c.children[x.Parent] = append(c.children[x.Parent], x)
+	}
+	// Parent pointers have at most one outgoing parent; color all components, including disconnected cycles.
+	color := map[string]int{}
+	for id := range r.Spans {
+		p := id
+		for p != "" && color[p] == 0 {
+			color[p] = 1
+			p = r.Spans[p].Parent
+		}
+		if color[p] == 1 {
+			c.d.Reason = "cycle"
+			return c.d
+		}
+		for p = id; p != "" && color[p] == 1; p = r.Spans[p].Parent {
+			color[p] = 2
+		}
+	}
+	root, ok := r.Spans[r.Root]
+	if !ok {
+		c.d.Reason = "missing-root"
+		return c.d
+	}
+	c.d.Observed = root.End - root.Start
+	for _, call := range r.Calls {
+		c.calls[call.ID] = call
+	}
+	last, e := c.span(root, nil)
+	if e != nil {
+		c.d.Reason = e.Error()
+		return c.d
+	}
+	c.d.Response = last
+	if diff := c.d.Replay(nil).NS - c.d.Observed; diff > max(int64(1e6), c.d.Observed/100) || -diff > max(int64(1e6), c.d.Observed/100) {
+		c.d.Reason = "baseline-error"
+	}
+	return c.d
+}
+func (c *compiler) node(x Span, role string, ns int64, pred []int, charge string) int {
+	id := len(c.d.Nodes)
+	c.d.Nodes = append(c.d.Nodes, Node{x.ID, x.Service, x.Op, role, charge, ns, pred})
+	return id
+}
+func (c *compiler) span(x Span, pred []int) (int, error) {
+	first := c.node(x, "start", 0, pred, "")
+	at := first
+	cursor := x.Start
+	call, charged := c.calls[x.ID]
+	if charged && call.Type == "rpc" {
+		at = c.node(x, "request", 0, []int{at}, x.ID)
+	}
+	children := []Span{}
+	for _, s := range c.children[x.ID] {
+		if s.Detached {
+			continue
+		}
+		if s.Start < x.Start || s.End > x.End {
+			return 0, fmt.Errorf("clock-boundary")
+		}
+		if s.Kind == "PRODUCER" || s.Kind == "CONSUMER" || len(s.Links) > 0 {
+			return 0, fmt.Errorf("unresolved-async")
+		}
+		children = append(children, s)
+	}
+	sort.Slice(children, func(i, j int) bool {
+		a, b := children[i], children[j]
+		if a.Start == b.Start {
+			return a.ID < b.ID
+		}
+		return a.Start < b.Start
+	})
+	for i := 0; i < len(children); {
+		a := children[i]
+		end := a.End
+		j := i + 1
+		for j < len(children) && children[j].Start < end {
+			end = max(end, children[j].End)
+			j++
+		}
+		if d := a.Start - cursor; d > 0 {
+			at = c.node(x, "local", d, []int{at}, "")
+		}
+		done := []int{}
+		for _, s := range children[i:j] {
+			if j-i > 1 && s.Join != "all" {
+				return 0, fmt.Errorf("unresolved-join")
+			}
+			spawn := at
+			if s.Start > a.Start {
+				spawn = c.node(x, "spawn-delay", s.Start-a.Start, []int{at}, "")
+			}
+			last, e := c.span(s, []int{spawn})
+			if e != nil {
+				return 0, e
+			}
+			done = append(done, last)
+		}
+		at = c.node(x, "join", 0, done, "")
+		cursor = end
+		i = j
+	}
+	role, charge := "local", ""
+	if charged && call.Type == "db" {
+		role, charge = "db", x.ID
+	}
+	at = c.node(x, role, x.End-cursor, []int{at}, charge)
+	if charged && call.Type == "rpc" {
+		at = c.node(x, "response", 0, []int{at}, x.ID)
+	}
+	last := c.node(x, "end", 0, []int{at}, "")
+	c.d.Bounds[x.ID] = Interval{first, last}
+	return last, nil
+}
