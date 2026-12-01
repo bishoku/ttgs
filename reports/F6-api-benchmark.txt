@@ -1,0 +1,2 @@
+index n=100 P95=963.667µs
+neighbors?service=bench/team-00/service-0000 n=100 P95=1.3295ms

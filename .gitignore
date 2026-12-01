@@ -2,3 +2,6 @@
 /ui/node_modules/
 /ui/dist/
 /ttgs-phases.bundle
+/ui/visuals/node_modules/
+.env
+__pycache__/

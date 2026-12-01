@@ -1,0 +1,1 @@
+{"name":"ttgs-visualizations","version":"1.0.0","private":true,"type":"module","scripts":{"build":"esbuild visualizations.js --bundle --minify --format=esm --outfile=../dist/visualizations.js"},"dependencies":{"echarts":"5.6.0","elkjs":"0.10.0","graphology":"0.26.0","graphology-layout-forceatlas2":"0.10.1","sigma":"3.0.2","esbuild":"0.25.12"}}
