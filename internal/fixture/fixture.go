@@ -59,6 +59,12 @@ func ResponseBoundaryTrace(i int) model.Trace {
 	return makeCase(i, "response-boundary", "/response-boundary", 180)
 }
 
+// PartialResponseTrace contains one modeled call and two branches whose
+// response dependencies are missing from the recorded trace.
+func PartialResponseTrace(i int) model.Trace {
+	return makeCase(i, "partial-response", "/partial-response", 180)
+}
+
 func makeCase(i int, c, route string, rootMS int) model.Trace {
 	trace := fmt.Sprintf("%032x", i+1)
 	base := (Epoch + int64(i)) * 1e9
@@ -118,6 +124,11 @@ func makeCase(i int, c, route string, rootMS int) model.Trace {
 		}
 		rpc(0, 7, root, 10, end, join)
 		rpc(0, 8, root, 10, 100, join)
+	case "partial-response":
+		db(root, 0, 10, 20)
+		rpc(0, 2, "eeeeeeeeeeeeeeee", 30, 60)
+		task := add(0, root, "dispatch", "PRODUCER", 40, 100)
+		rpc(0, 9, task, 50, 90)
 	case "response-boundary":
 		db(root, 0, 10, 20)
 		background := add(0, root, "dispatch", "INTERNAL", 160, 210)

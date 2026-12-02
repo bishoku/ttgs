@@ -91,6 +91,9 @@ export default function Trace({ data, onClose }) {
           data.scenarioReason ? "Gözlenen istek süresi · " + latency(d.Observed) + ". Hedeflenen dal için yanıtın ne kadar beklediği belirlenemedi." : "Dışlama · " + d.Reason
         )}
       </p>
+      {Object.entries(d.OmittedBranches || {}).map(([id, reason]) => (
+        <p key={id}><button onClick={() => selectSpan(id)}>{r.Spans[id].Op}</button> · {reason === "orphan" ? "Üst span kayıtta yok." : "Üst isteğin bu asenkron dalı bekleyip beklemediği belirsiz."} Yanıt tahmini bu dalı modellemiyor.</p>
+      ))}
       {d.Overrunning?.map(id => {
         const span = r.Spans[id];
         return <p key={id}><button onClick={() => selectSpan(id)}>{span.Op}</button> dalı, kök istek bittikten {latency(span.End - r.Spans[r.Root].End)} sonra kapandı. Bu dalın yanıt süresindeki payı belirsiz.</p>;

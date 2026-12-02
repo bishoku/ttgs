@@ -430,7 +430,8 @@ function App() {
                     </ul>
                   )}
                   {report.Overall.N > 0 ? <Chart stats={report.Overall} /> : <p>Bu senaryoda etkisi hesaplanabilen istek bulunamadı.</p>}
-                  {report.Excluded["uncertain-response-dependency"] > 0 && <p>{report.Excluded["uncertain-response-dependency"]} istekte hedeflenen çağrı, yanıt sonrasında da süren bir dalda. Bu isteklerin RTT etkisi belirsiz.</p>}
+                  {report.Excluded["uncertain-response-dependency"] > 0 && <p>{report.Excluded["uncertain-response-dependency"]} istekte hedeflenen çağrının yanıtla bağı belirsiz. Bu istekler RTT hesabına alınmadı.</p>}
+                  {report.PartialModels > 0 && <p>{report.PartialModels} istekte gecikme, trace’in modellenebilen bölümü üzerinden tahmin edildi.</p>}
                   <p>
                     {report.Scope?.includes("N/n") ? "Örnekleme ağırlıklarıyla hesaplandı" : "Gözlenen istekler eşit ağırlıkla hesaplandı"} · Dışlanan kayıt:{" "}
                     {Object.values(report.Excluded).reduce((a, b) => a + b, 0)}

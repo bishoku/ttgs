@@ -21,7 +21,7 @@ import (
 	"ttgs/internal/tempo"
 )
 
-const Version = "ttgs-2"
+const Version = "ttgs-3"
 
 type Job struct {
 	ID, Kind, State, Error, Dataset, Engine, Tenant string
@@ -168,8 +168,16 @@ type Artifact struct {
 // Older snapshots retain the normalized record. Re-evaluate only exclusions
 // the new compiler can resolve, without rewriting published artifacts.
 func (x *Artifact) refreshResponseModel(version string) {
-	if version == Version && (x.DAG.Reason == "clock-boundary" || x.DAG.Reason == "unresolved-async") {
-		x.DAG = engine.Compile(x.Record)
+	switch version {
+	case Version:
+		switch x.DAG.Reason {
+		case "clock-boundary", "unresolved-async", "orphan":
+			x.DAG = engine.Compile(x.Record)
+		}
+	case "ttgs-2":
+		if x.DAG.Reason == "clock-boundary" || x.DAG.Reason == "unresolved-async" {
+			x.DAG = engine.CompileBeforePartial(x.Record)
+		}
 	}
 }
 
@@ -253,6 +261,9 @@ func (a *App) dataset(ctx context.Context, j Job, progress func(int, int)) error
 		state := d.Reason
 		if state == "" {
 			state = "eligible"
+			if d.Partial() {
+				state = "eligible-partial"
+			}
 			index.Strata[entry.Stratum].Eligible++
 		} else {
 			index.Strata[entry.Stratum].Excluded++
@@ -297,11 +308,12 @@ func (a *App) dataset(ctx context.Context, j Job, progress func(int, int)) error
 }
 
 type Row struct {
-	Sample   engine.Sample
-	Internal map[string][]engine.Sample
-	Hits     map[int]int
-	DB       map[string]DB
-	Reason   string
+	PartialModel bool `json:",omitempty"`
+	Sample       engine.Sample
+	Internal     map[string][]engine.Sample
+	Hits         map[int]int
+	DB           map[string]DB
+	Reason       string
 }
 type DB struct{ Calls, Matched, Critical int }
 type EdgeImpact struct {
@@ -310,6 +322,7 @@ type EdgeImpact struct {
 	Rule           int
 }
 type Report struct {
+	PartialModels                                      int `json:",omitempty"`
 	EdgeImpacts                                        []EdgeImpact
 	WeightedEndpoints                                  []engine.Ranking
 	Dataset, ManifestHash, Engine, ScenarioHash, Scope string
@@ -393,6 +406,9 @@ func (a *App) run(ctx context.Context, j Job, progress func(int, int)) error {
 		if row.Reason != "" {
 			rep.Excluded[row.Reason]++
 		} else {
+			if row.PartialModel {
+				rep.PartialModels++
+			}
 			p := row.Sample
 			samples = append(samples, p)
 			endpoints[p.Endpoint] = append(endpoints[p.Endpoint], p)
@@ -431,7 +447,7 @@ func (a *App) run(ctx context.Context, j Job, progress func(int, int)) error {
 }
 func analyze(x Artifact, rules map[engine.EdgeKey]engine.Match) Row {
 	r, d := x.Record, x.DAG
-	v := Row{Reason: d.ScenarioReason(r, rules)}
+	v := Row{Reason: d.ScenarioReason(r, rules), PartialModel: d.Partial()}
 	if v.Reason != "" {
 		return v
 	}

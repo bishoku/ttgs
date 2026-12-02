@@ -89,3 +89,36 @@ func TestResponseBoundary(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestPartialResponse(t *testing.T) {
+	r := Normalize(fixture.PartialResponseTrace(0))
+	d := Compile(r)
+	if d.Reason != "" || !d.Partial() || len(d.OmittedBranches) != 2 || len(d.UncertainCalls) != 2 {
+		t.Fatalf("unexpected response model: %+v", d)
+	}
+	for _, call := range r.Calls {
+		rules := map[EdgeKey]Match{Key(call): {NS: 3e6}}
+		reason := d.ScenarioReason(r, rules)
+		if call.Type == "db" {
+			if reason != "" {
+				t.Fatal(reason)
+			}
+			outcome := Simulate(r, d, rules)
+			if outcome.Baseline.NS != 180e6 || outcome.Simulated.NS != 183e6 {
+				t.Fatal(outcome.Baseline.NS, outcome.Simulated.NS)
+			}
+		} else if reason != "uncertain-response-dependency" {
+			t.Fatalf("%s: expected uncertain effect, got %q", call.Target, reason)
+		}
+	}
+	for id, reason := range d.OmittedBranches {
+		if reason == "unresolved-async" {
+			span := r.Spans[id]
+			span.Join = "all"
+			r.Spans[id] = span
+		}
+	}
+	if got := Compile(r).Reason; got != "unresolved-async" {
+		t.Fatal(got)
+	}
+}

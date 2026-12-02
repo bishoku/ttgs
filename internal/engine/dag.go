@@ -20,9 +20,13 @@ type DAG struct {
 	Reason   string
 	// These branches outlive the observed response. Timing cannot establish
 	// how much of each operation the caller waited for before responding.
-	Overrunning    []string `json:",omitempty"`
-	UncertainCalls []string `json:",omitempty"`
+	Overrunning     []string          `json:",omitempty"`
+	UncertainCalls  []string          `json:",omitempty"`
+	OmittedBranches map[string]string `json:",omitempty"`
 }
+
+func (d DAG) Partial() bool { return len(d.OmittedBranches) > 0 || len(d.Overrunning) > 0 }
+
 type Replay struct {
 	NS            int64
 	Path          []int
@@ -85,19 +89,33 @@ func (d DAG) Replay(extra map[string]int64) Replay {
 }
 
 type compiler struct {
-	d        DAG
-	r        Record
-	children map[string][]Span
-	calls    map[string]Call
+	d            DAG
+	r            Record
+	children     map[string][]Span
+	calls        map[string]Call
+	allowPartial bool
 }
 
 func Compile(r Record) DAG {
-	c := compiler{d: DAG{Bounds: map[string]Interval{}}, r: r, children: map[string][]Span{}, calls: map[string]Call{}}
-	for _, k := range []string{"conflict", "negative", "multiple-roots", "orphan", "ambiguous-server"} {
+	return compile(r, true)
+}
+
+// CompileBeforePartial reconstructs trace detail for pre-existing version 2 runs.
+func CompileBeforePartial(r Record) DAG {
+	return compile(r, false)
+}
+
+func compile(r Record, allowPartial bool) DAG {
+	c := compiler{d: DAG{Bounds: map[string]Interval{}}, r: r, children: map[string][]Span{}, calls: map[string]Call{}, allowPartial: allowPartial}
+	for _, k := range []string{"conflict", "negative", "multiple-roots", "ambiguous-server"} {
 		if r.Quality[k] > 0 {
 			c.d.Reason = k
 			return c.d
 		}
+	}
+	if !allowPartial && r.Quality["orphan"] > 0 {
+		c.d.Reason = "orphan"
+		return c.d
 	}
 	for _, x := range r.Spans {
 		c.children[x.Parent] = append(c.children[x.Parent], x)
@@ -132,6 +150,26 @@ func Compile(r Record) DAG {
 		c.d.Reason = e.Error()
 		return c.d
 	}
+	if allowPartial && r.Quality["orphan"] > 0 {
+		// Require an observed call on the connected path before estimating RTT.
+		// A root with only disconnected calls can still be viewed as a waterfall.
+		connectedCall := false
+		for id := range c.calls {
+			if _, ok := c.d.Bounds[id]; ok {
+				connectedCall = true
+				break
+			}
+		}
+		if !connectedCall {
+			c.d.Reason = "orphan"
+			return c.d
+		}
+		for id, span := range r.Spans {
+			if _, ok := r.Spans[span.Parent]; span.Parent != "" && !ok {
+				c.omitBranch(id, "orphan")
+			}
+		}
+	}
 	sort.Strings(c.d.Overrunning)
 	sort.Strings(c.d.UncertainCalls)
 	c.d.Response = last
@@ -144,6 +182,14 @@ func (c *compiler) node(x Span, role string, ns int64, pred []int, charge string
 	id := len(c.d.Nodes)
 	c.d.Nodes = append(c.d.Nodes, Node{x.ID, x.Service, x.Op, role, charge, ns, pred})
 	return id
+}
+
+func (c *compiler) omitBranch(id, reason string) {
+	if c.d.OmittedBranches == nil {
+		c.d.OmittedBranches = map[string]string{}
+	}
+	c.d.OmittedBranches[id] = reason
+	c.recordUncertainCalls(id)
 }
 
 // Keep the observed foreground duration, without attributing any of it to
@@ -198,6 +244,10 @@ func (c *compiler) span(x Span, pred []int) (int, error) {
 			return 0, fmt.Errorf("clock-boundary")
 		}
 		if s.Kind == "PRODUCER" || s.Kind == "CONSUMER" || len(s.Links) > 0 {
+			if c.allowPartial && s.Join == "" {
+				c.omitBranch(s.ID, "unresolved-async")
+				continue
+			}
 			return 0, fmt.Errorf("unresolved-async")
 		}
 		children = append(children, s)
