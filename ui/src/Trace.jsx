@@ -70,6 +70,9 @@ export default function Trace({ data, onClose }) {
     duration = Math.max(1, ...spans.map((s) => s.End - start));
   const before = new Set(o?.Baseline.Path || []),
     after = new Set(o?.Simulated.Path || []);
+  const selectedSpan = r.Spans[selected];
+  const selectedParent = selectedSpan && r.Spans[selectedSpan.Parent];
+  const selectedChildren = spans.filter((span) => span.Parent === selected);
   const boundary = d.ClockBoundary;
   const child = boundary && r.Spans[boundary.Child];
   const parent = boundary && r.Spans[boundary.Parent];
@@ -169,9 +172,37 @@ export default function Trace({ data, onClose }) {
             </button>
           ))}
       </div>
+      {selectedSpan && (
+        <div className="span-relations">
+          <h3>Seçili span ve bağlantıları</h3>
+          <p>
+            <strong>{short(selectedSpan.Service)} · {selectedSpan.Op}</strong>
+            {" · "}{latency(selectedSpan.End - selectedSpan.Start)}
+            {" · "}<code>{selected}</code>
+            {d.Reason === "" && !Object.hasOwn(d.Bounds || {}, selected) && " · Yanıt modeli dışında"}
+          </p>
+          {selectedSpan.Parent && (
+            <p>Üst span{" "}{selectedParent ? (
+              <button onClick={() => selectSpan(selectedParent.ID)}>{short(selectedParent.Service)} · {selectedParent.Op}</button>
+            ) : <><code>{selectedSpan.Parent}</code> · kayıtta yok</>}</p>
+          )}
+          {selectedChildren.length > 0 && (
+            <>
+              <p>Alt span’lar ({selectedChildren.length})</p>
+              <ul>{selectedChildren.map((span) => (
+                <li key={span.ID}>
+                  <button onClick={() => selectSpan(span.ID)}>{short(span.Service)} · {span.Op}</button>
+                  {" · "}{latency(span.End - span.Start)}
+                </li>
+              ))}</ul>
+            </>
+          )}
+          {o?.Applied[selected] && <p>Uygulanan kural · {o.Applied[selected].Rule}</p>}
+        </div>
+      )}
       {o && (
         <>
-          <h3>Execution DAG</h3>
+          <h3>Yanıt modelinin yürütme grafı</h3>
           <DagPlot
             nodes={d.Nodes}
             before={before}
@@ -179,10 +210,6 @@ export default function Trace({ data, onClose }) {
             selected={selected}
             select={selectSpan}
           />
-          <p>
-            Seçili span · {selected}{" "}
-            {o.Applied[selected] && " · kural " + o.Applied[selected].Rule}
-          </p>
           <div className="scroll">
             <table>
               <thead>

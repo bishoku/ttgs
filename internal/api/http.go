@@ -138,6 +138,7 @@ func (a *App) trace(r *http.Request) (any, error) {
 		}
 	}
 	out["trace"] = x
+	var outcome *engine.Outcome
 	if x.DAG.Reason == "" {
 		var idx Index
 		if e = store.Read(filepath.Join(a.dir(ds), "index.json"), &idx); e != nil {
@@ -149,13 +150,14 @@ func (a *App) trace(r *http.Request) (any, error) {
 		}
 		if reason := x.DAG.ScenarioReason(x.Record, rules); reason != "" {
 			out["scenarioReason"] = reason
-			return out, nil
+		} else {
+			o := engine.Simulate(x.Record, x.DAG, rules)
+			outcome = &o
+			out["outcome"] = o
+			out["pathImpact"] = engine.ExplainPathImpact(x.DAG, o)
 		}
-		o := engine.Simulate(x.Record, x.DAG, rules)
-		out["outcome"] = o
-		out["pathImpact"] = engine.ExplainPathImpact(x.DAG, o)
-		out["contexts"] = engine.Contexts(x.Record, x.DAG, o)
 	}
+	out["contexts"] = engine.Contexts(x.Record, x.DAG, outcome)
 	return out, nil
 }
 func (a *App) compare(r *http.Request) (any, error) {

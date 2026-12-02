@@ -1,38 +1,57 @@
 package engine
 
-// ContextNode points to the enclosing invocation so repeated service names stay distinct.
+import "sort"
+
+// ContextNode preserves observed parent links, including outside the response DAG.
 type ContextNode struct {
 	Span, Parent, Service, Operation string
+	Modeled                          bool
 	BaselineNS, SimulatedNS          int64
 }
 
-func Contexts(r Record, d DAG, o Outcome) []ContextNode {
-	nodes := []ContextNode{}
-	bySpan := map[string]int{}
-	for _, n := range d.Nodes {
-		if n.Role == "start" {
-			x := r.Spans[n.Span]
-			bySpan[x.ID] = len(nodes)
-			nodes = append(nodes, ContextNode{Span: x.ID, Parent: x.Parent, Service: x.Service, Operation: x.Op})
-		}
+func Contexts(r Record, d DAG, o *Outcome) []ContextNode {
+	ids := make([]string, 0, len(r.Spans))
+	for id := range r.Spans {
+		ids = append(ids, id)
 	}
-	add := func(path []int, replay Replay, baseline bool) {
-		for _, i := range path {
+	sort.Slice(ids, func(i, j int) bool {
+		a, b := r.Spans[ids[i]], r.Spans[ids[j]]
+		if a.Start == b.Start {
+			return a.ID < b.ID
+		}
+		return a.Start < b.Start
+	})
+	nodes := make([]ContextNode, 0, len(ids))
+	bySpan := make(map[string]int, len(ids))
+	for _, id := range ids {
+		x := r.Spans[id]
+		_, modeled := d.Bounds[id]
+		bySpan[id] = len(nodes)
+		nodes = append(nodes, ContextNode{
+			Span: id, Parent: x.Parent, Service: x.Service, Operation: x.Op,
+			Modeled: modeled && d.Reason == "",
+		})
+	}
+	if o == nil {
+		return nodes
+	}
+	add := func(replay Replay, baseline bool) {
+		for _, i := range replay.Path {
 			n := d.Nodes[i]
-			duration := replay.Finish[i]
 			var prev int64
 			for _, p := range n.Pred {
 				prev = max(prev, replay.Finish[p])
 			}
+			duration := replay.Finish[i] - prev
 			v := &nodes[bySpan[n.Span]]
 			if baseline {
-				v.BaselineNS += duration - prev
+				v.BaselineNS += duration
 			} else {
-				v.SimulatedNS += duration - prev
+				v.SimulatedNS += duration
 			}
 		}
 	}
-	add(o.Baseline.Path, o.Baseline, true)
-	add(o.Simulated.Path, o.Simulated, false)
+	add(o.Baseline, true)
+	add(o.Simulated, false)
 	return nodes
 }

@@ -176,8 +176,25 @@ func TestResponseBoundaryReplayFromExistingSnapshot(t *testing.T) {
 		var detail struct {
 			Outcome        *engine.Outcome
 			ScenarioReason string
+			Contexts       []engine.ContextNode
 		}
 		call("GET", "/api/jobs/"+job.ID+"/trace/"+traceID, nil, 200, &detail)
+		observed := make(map[string]engine.ContextNode)
+		for _, context := range detail.Contexts {
+			observed[context.Span] = context
+			if context.Parent != artifact.Record.Spans[context.Span].Parent {
+				t.Fatalf("parent changed for span %s", context.Span)
+			}
+		}
+		if len(observed) != len(artifact.Record.Spans) {
+			t.Fatalf("got %d contexts for %d recorded spans", len(observed), len(artifact.Record.Spans))
+		}
+		branch := "0000000000000003"
+		child := "0000000000000004"
+		if observed[branch].Parent != artifact.Record.Root || observed[child].Parent != branch ||
+			observed[branch].Modeled || observed[child].Modeled || observed[branch].BaselineNS != 0 || observed[child].SimulatedNS != 0 {
+			t.Fatalf("unexpected context for omitted branch: %+v, %+v", observed[branch], observed[child])
+		}
 		if report.Overall.N != tc.eligible {
 			t.Fatal(tc.target, report.Excluded)
 		}
