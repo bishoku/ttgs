@@ -423,10 +423,11 @@ function App() {
                       </article>
                     ))}
                   </div>
+                  {report.SlowedTraces != null && report.Overall.N > 0 && <p>Senaryoda {report.Overall.N} isteğin {report.SlowedTraces} tanesinin yanıt süresi arttı.</p>}
                   {report.Overall.N > 0 && <p>İsteklerin %95’i gözlenen veride {ms(report.Overall.Baseline.P95)} ms, simülasyonda {ms(report.Overall.Simulated.P95)} ms içinde tamamlandı.</p>}
                   {resultRules.length > 0 && resultRules.every(rule => rule.Target && !rule.Source && !rule.Service) && (
                     <ul aria-label="Hedeflere uygulanan RTT">
-                      {resultRules.map((rule, i) => <li key={i}>{rule.Target} · çağrı başına +{rule.AdditionalRTTMS} ms · {report.Hits?.[i] ?? 0} eşleşen çağrı</li>)}
+                      {resultRules.map((rule, i) => <li key={i}>{rule.Target} · çağrı başına +{rule.AdditionalRTTMS} ms · hesaba giren {report.Hits?.[i] ?? 0} eşleşme{report.ExcludedHits?.[i] > 0 && ` · dışlanan isteklerde ${report.ExcludedHits[i]} eşleşme`}</li>)}
                     </ul>
                   )}
                   {report.Overall.N > 0 ? <Chart stats={report.Overall} /> : <p>Bu senaryoda etkisi hesaplanabilen istek bulunamadı.</p>}

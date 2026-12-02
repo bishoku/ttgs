@@ -141,3 +141,44 @@ func TestPartialResponse(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestRPCAlignmentRequiresContainedDurationAndUniqueChild(t *testing.T) {
+	for _, mode := range []string{"early", "long", "sibling", "linked"} {
+		t.Run(mode, func(t *testing.T) {
+			r := Normalize(fixture.SkewedRPCTrace(0))
+			rpc := r.Calls[0]
+			server := r.Spans[rpc.Server]
+			switch mode {
+			case "early":
+				for id, s := range r.Spans {
+					if s.Service == server.Service {
+						s.Start -= 100e6
+						s.End -= 100e6
+						r.Spans[id] = s
+					}
+				}
+			case "long":
+				server.End += 50e6
+				r.Spans[server.ID] = server
+			case "sibling":
+				sibling := server
+				sibling.ID = "extra"
+				sibling.Kind = "INTERNAL"
+				sibling.Start = r.Spans[rpc.ID].Start
+				sibling.End = sibling.Start + 1
+				r.Spans[sibling.ID] = sibling
+			case "linked":
+				server.Links = []string{"other"}
+				r.Spans[server.ID] = server
+			}
+			d := Compile(r)
+			if mode == "early" {
+				if d.AlignedServers[server.ID] != 50e6 || d.Replay(nil).NS != 180e6 {
+					t.Fatal(d.AlignedServers, d.Reason)
+				}
+			} else if len(d.AlignedServers) != 0 || d.OmittedBranches[server.ID] != "clock-boundary" {
+				t.Fatal(d.AlignedServers, d.OmittedBranches)
+			}
+		})
+	}
+}

@@ -21,7 +21,7 @@ import (
 	"ttgs/internal/tempo"
 )
 
-const Version = "ttgs-4"
+const Version = "ttgs-5"
 
 type Job struct {
 	ID, Kind, State, Error, Dataset, Engine, Tenant string
@@ -170,9 +170,18 @@ type Artifact struct {
 func (x *Artifact) refreshResponseModel(version string) {
 	switch version {
 	case Version:
+		if x.DAG.ClockBoundary != nil {
+			x.DAG = engine.Compile(x.Record)
+			return
+		}
 		switch x.DAG.Reason {
 		case "clock-boundary", "unresolved-async", "orphan":
 			x.DAG = engine.Compile(x.Record)
+		}
+	case "ttgs-4":
+		switch x.DAG.Reason {
+		case "clock-boundary", "unresolved-async", "orphan":
+			x.DAG = engine.CompileRevision(x.Record, 4)
 		}
 	case "ttgs-3":
 		switch x.DAG.Reason {
@@ -313,7 +322,8 @@ func (a *App) dataset(ctx context.Context, j Job, progress func(int, int)) error
 }
 
 type Row struct {
-	PartialModel bool `json:",omitempty"`
+	ExcludedHits map[int]int `json:",omitempty"`
+	PartialModel bool        `json:",omitempty"`
 	Sample       engine.Sample
 	Internal     map[string][]engine.Sample
 	Hits         map[int]int
@@ -327,7 +337,9 @@ type EdgeImpact struct {
 	Rule           int
 }
 type Report struct {
-	PartialModels                                      int `json:",omitempty"`
+	SlowedTraces                                       int
+	ExcludedHits                                       map[int]int `json:",omitempty"`
+	PartialModels                                      int         `json:",omitempty"`
 	EdgeImpacts                                        []EdgeImpact
 	WeightedEndpoints                                  []engine.Ranking
 	Dataset, ManifestHash, Engine, ScenarioHash, Scope string
@@ -410,11 +422,20 @@ func (a *App) run(ctx context.Context, j Job, progress func(int, int)) error {
 	e = batch.Ordered(ctx, m.Entries, a.ReplayWorkers, work, func(i int, entry tempo.Entry, row Row) {
 		if row.Reason != "" {
 			rep.Excluded[row.Reason]++
+			for rule, n := range row.ExcludedHits {
+				if rep.ExcludedHits == nil {
+					rep.ExcludedHits = map[int]int{}
+				}
+				rep.ExcludedHits[rule] += n
+			}
 		} else {
 			if row.PartialModel {
 				rep.PartialModels++
 			}
 			p := row.Sample
+			if p.S > p.B {
+				rep.SlowedTraces++
+			}
 			samples = append(samples, p)
 			endpoints[p.Endpoint] = append(endpoints[p.Endpoint], p)
 			entries[p.Service] = append(entries[p.Service], p)
@@ -454,6 +475,12 @@ func analyze(x Artifact, rules map[engine.EdgeKey]engine.Match) Row {
 	r, d := x.Record, x.DAG
 	v := Row{Reason: d.ScenarioReason(r, rules), PartialModel: d.Partial()}
 	if v.Reason != "" {
+		v.ExcludedHits = map[int]int{}
+		for _, call := range r.Calls {
+			if match, ok := rules[engine.Key(call)]; ok {
+				v.ExcludedHits[match.Rule]++
+			}
+		}
 		return v
 	}
 	o := engine.Simulate(r, d, rules)

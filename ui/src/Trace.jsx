@@ -114,6 +114,9 @@ export default function Trace({ data, onClose }) {
       {Object.entries(d.OmittedBranches || {}).map(([id, reason]) => (
         <p key={id}><button onClick={() => selectSpan(id)}>{r.Spans[id].Op}</button> · {reason === "orphan" ? "Üst span kayıtta yok." : reason === "clock-boundary" ? "Span zamanları üst span ile uyuşmuyor." : "Üst isteğin bu asenkron dalı bekleyip beklemediği belirsiz."} Yanıt tahmini bu dalı modellemiyor.</p>
       ))}
+      {Object.keys(d.AlignedServers || {}).map(id => (
+        <p key={id}><button onClick={() => selectSpan(id)}>{short(r.Spans[id].Service)} · {r.Spans[id].Op}</button> için istemci ve sunucu süreleri kendi saatlerinden hesaplandı. Model, sunucu işlemini eşleşen istemci çağrısının içine yerleştirdi.</p>
+      ))}
       {d.Overrunning?.map(id => {
         const span = r.Spans[id];
         return <p key={id}><button onClick={() => selectSpan(id)}>{span.Op}</button> dalı, kök istek bittikten {latency(span.End - r.Spans[r.Root].End)} sonra kapandı. Bu dalın yanıt süresindeki payı belirsiz.</p>;

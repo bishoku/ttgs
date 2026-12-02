@@ -18,12 +18,13 @@ type ClockBoundary struct {
 }
 
 type DAG struct {
-	Nodes         []Node
-	Response      int
-	Bounds        map[string]Interval
-	Observed      int64
-	Reason        string
-	ClockBoundary *ClockBoundary `json:",omitempty"`
+	AlignedServers map[string]int64 `json:",omitempty"`
+	Nodes          []Node
+	Response       int
+	Bounds         map[string]Interval
+	Observed       int64
+	Reason         string
+	ClockBoundary  *ClockBoundary `json:",omitempty"`
 	// These branches outlive the observed response. Timing cannot establish
 	// how much of each operation the caller waited for before responding.
 	Overrunning     []string          `json:",omitempty"`
@@ -103,7 +104,7 @@ type compiler struct {
 }
 
 func Compile(r Record) DAG {
-	return CompileRevision(r, 4)
+	return CompileRevision(r, 5)
 }
 
 // CompileRevision preserves the response model used by previously published runs.
@@ -253,6 +254,20 @@ func (c *compiler) span(x Span, pred []int) (int, error) {
 			c.recordUncertainCalls(s.ID)
 			continue
 		}
+		// With a unique synchronous RPC pair and no competing child, total
+		// transport overhead is client duration minus server duration. Align
+		// only the parent-local scheduling interval; recurse in the server clock.
+		if c.revision >= 5 && call.Paired && call.Server == s.ID && x.Service != s.Service &&
+			len(candidates) == 1 && len(s.Links) == 0 && (s.Start < x.Start || s.End > x.End) &&
+			s.End-s.Start <= x.End-x.Start {
+			start := max(x.Start, min(s.Start, x.End-(s.End-s.Start)))
+			offset := start - s.Start
+			if c.d.AlignedServers == nil {
+				c.d.AlignedServers = map[string]int64{}
+			}
+			c.d.AlignedServers[s.ID] = offset
+			s.Start, s.End = start, start+(s.End-s.Start)
+		}
 		if s.Start < x.Start || s.End > x.End {
 			recoverable := c.revision >= 4 && s.Join == ""
 			if c.d.ClockBoundary == nil || !recoverable {
@@ -297,7 +312,7 @@ func (c *compiler) span(x Span, pred []int) (int, error) {
 			if s.Start > a.Start {
 				spawn = c.node(x, "spawn-delay", s.Start-a.Start, []int{at}, "")
 			}
-			last, e := c.span(s, []int{spawn})
+			last, e := c.span(c.r.Spans[s.ID], []int{spawn})
 			if e != nil {
 				return 0, e
 			}

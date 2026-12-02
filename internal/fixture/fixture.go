@@ -70,6 +70,10 @@ func CrossServiceBoundaryTrace(i int) model.Trace {
 	return makeCase(i, "cross-service-boundary", "/cross-service-boundary", 180)
 }
 
+func SkewedRPCTrace(i int) model.Trace {
+	return makeCase(i, "skewed-rpc", "/skewed-rpc", 180)
+}
+
 func makeCase(i int, c, route string, rootMS int) model.Trace {
 	trace := fmt.Sprintf("%032x", i+1)
 	base := (Epoch + int64(i)) * 1e9
@@ -129,6 +133,11 @@ func makeCase(i int, c, route string, rootMS int) model.Trace {
 		}
 		rpc(0, 7, root, 10, end, join)
 		rpc(0, 8, root, 10, 100, join)
+	case "skewed-rpc":
+		client := add(0, root, "call orders", "CLIENT", 20, 100)
+		server := add(1, client, "handle", "SERVER", 70, 140)
+		db(server, 1, 75, 80)
+		db(server, 1, 90, 98)
 	case "partial-response":
 		db(root, 0, 10, 20)
 		rpc(0, 2, "eeeeeeeeeeeeeeee", 30, 60)
