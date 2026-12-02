@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"fmt"
 	"log"
 	"net/http"
@@ -29,6 +30,25 @@ func number(k string, n int) int {
 	}
 	return v
 }
+func tempoClient(insecureSetting string) (*http.Client, error) {
+	insecure, err := strconv.ParseBool(insecureSetting)
+	if err != nil {
+		return nil, fmt.Errorf("invalid TEMPO_TLS_INSECURE: expected true or false")
+	}
+	client := &http.Client{
+		Timeout: 30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	if insecure {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // Explicit Tempo-only opt-in.
+		client.Transport = transport
+	}
+	return client, nil
+}
+
 func main() {
 	base := env("TEMPO_URL", "http://mocktempo:3200")
 	u, e := url.Parse(base)
@@ -40,7 +60,10 @@ func main() {
 	if e = os.MkdirAll(dir, 0700); e != nil {
 		log.Fatal(e)
 	}
-	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client, e := tempoClient(env("TEMPO_TLS_INSECURE", "false"))
+	if e != nil {
+		log.Fatal(e)
+	}
 	s := &tempo.Source{URL: base, Tenant: tenant, Token: os.Getenv("TEMPO_TOKEN"), Client: client, Rate: number("TEMPO_RATE", 50)}
 	app := api.New(dir, env("UI_DIR", "ui/dist"), s, number("FETCH_WORKERS", 16))
 	app.CompileWorkers = number("COMPILE_WORKERS", 4)

@@ -29,11 +29,15 @@ python3 scripts/smoke.py
 TEMPO_URL=https://tempo.example.org
 TEMPO_TENANT=my-tenant
 TEMPO_TOKEN=
+TEMPO_TLS_INSECURE=false
 TEMPO_RATE=50
 FETCH_WORKERS=16
 COMPILE_WORKERS=4
 REPLAY_WORKERS=4
 ```
+
+`TEMPO_TLS_INSECURE=true` yalnızca TTGS’nin Tempo bağlantısında sertifika zinciri ve sunucu adı doğrulamasını kapatır. Varsayılan `false` değeridir. Ayarı yalnızca kontrollü test bağlantılarında kullanın. Kubernetes dağıtımında değişkeni `ttgs-config` üzerinden verebilirsiniz.
+
 
 `docker compose up -d` ile değişen yapılandırmayı uygulayın. Kod değiştiğinde `docker compose up --build` kullanın. Kaynağın retention süresi içinden bir UTC aralığı seçin. Tenant ve bearer token yalnız backend'den gönderilir. Tenant başlığı gerekmiyorsa alanı boş bırakın. Özel CA için PEM dosyasını app container’ına mount ederek `SSL_CERT_FILE` ayarlayın. Tarayıcıya ve loglara token yazılmaz.
 
