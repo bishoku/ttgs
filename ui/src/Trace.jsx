@@ -70,6 +70,9 @@ export default function Trace({ data, onClose }) {
     duration = Math.max(1, ...spans.map((s) => s.End - start));
   const before = new Set(o?.Baseline.Path || []),
     after = new Set(o?.Simulated.Path || []);
+  const boundary = d.ClockBoundary;
+  const child = boundary && r.Spans[boundary.Child];
+  const parent = boundary && r.Spans[boundary.Parent];
   return (
     <dialog open aria-label="Trace ayrıntısı">
       <header>
@@ -91,6 +94,20 @@ export default function Trace({ data, onClose }) {
           data.scenarioReason ? "Gözlenen istek süresi · " + latency(d.Observed) + ". Hedeflenen dal için yanıtın ne kadar beklediği belirlenemedi." : "Dışlama · " + d.Reason
         )}
       </p>
+      {data.clockBoundaryResolved && <p>Bu dışlama önceki hesaptan. Güncel motor bu trace’i modelleyebiliyor. Yeni bir senaryo çalıştırarak güncel sonucu alabilirsiniz.</p>}
+      {child && parent && (
+        <div>
+          <p>Alt span, doğrudan üst span’ın kayıtlı zaman aralığının dışına taşıyor.</p>
+          <p>
+            Alt span <button onClick={() => selectSpan(child.ID)}>{short(child.Service)} · {child.Op}</button>
+            {" · "}Üst span <button onClick={() => selectSpan(parent.ID)}>{short(parent.Service)} · {parent.Op}</button>
+          </p>
+          <ul>
+            {boundary.StartsEarlyNS > 0 && <li>Alt span {latency(boundary.StartsEarlyNS)} daha erken başladı.</li>}
+            {boundary.EndsLateNS > 0 && <li>Alt span {latency(boundary.EndsLateNS)} daha geç bitti.</li>}
+          </ul>
+        </div>
+      )}
       {Object.entries(d.OmittedBranches || {}).map(([id, reason]) => (
         <p key={id}><button onClick={() => selectSpan(id)}>{r.Spans[id].Op}</button> · {reason === "orphan" ? "Üst span kayıtta yok." : "Üst isteğin bu asenkron dalı bekleyip beklemediği belirsiz."} Yanıt tahmini bu dalı modellemiyor.</p>
       ))}

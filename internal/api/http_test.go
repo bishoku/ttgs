@@ -152,6 +152,14 @@ func TestResponseBoundaryReplayFromExistingSnapshot(t *testing.T) {
 	if err := store.Write(path, artifact); err != nil {
 		t.Fatal(err)
 	}
+	var historical struct {
+		Trace                 Artifact
+		ClockBoundaryResolved bool
+	}
+	call("GET", "/api/jobs/"+dataset+"/trace/"+traceID, nil, 200, &historical)
+	if historical.Trace.DAG.Reason != "clock-boundary" || !historical.ClockBoundaryResolved {
+		t.Fatalf("unexpected historical response: %+v", historical)
+	}
 	for _, tc := range []struct {
 		target   string
 		eligible int

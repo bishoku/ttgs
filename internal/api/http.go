@@ -127,7 +127,17 @@ func (a *App) trace(r *http.Request) (any, error) {
 	if j.Kind == "run" {
 		x.refreshResponseModel(j.Engine)
 	}
-	out := map[string]any{"trace": x}
+	// Older artifacts contain timestamps but no diagnostic. Keep the
+	// published result and use the current compiler only to recover evidence.
+	out := map[string]any{}
+	if x.DAG.Reason == "clock-boundary" && x.DAG.ClockBoundary == nil {
+		current := engine.Compile(x.Record)
+		x.DAG.ClockBoundary = current.ClockBoundary
+		if current.Reason == "" {
+			out["clockBoundaryResolved"] = true
+		}
+	}
+	out["trace"] = x
 	if x.DAG.Reason == "" {
 		var idx Index
 		if e = store.Read(filepath.Join(a.dir(ds), "index.json"), &idx); e != nil {

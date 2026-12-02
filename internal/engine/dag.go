@@ -12,12 +12,18 @@ type Node struct {
 	Pred                            []int
 }
 type Interval struct{ First, Last int }
+type ClockBoundary struct {
+	Parent, Child             string
+	StartsEarlyNS, EndsLateNS int64
+}
+
 type DAG struct {
-	Nodes    []Node
-	Response int
-	Bounds   map[string]Interval
-	Observed int64
-	Reason   string
+	Nodes         []Node
+	Response      int
+	Bounds        map[string]Interval
+	Observed      int64
+	Reason        string
+	ClockBoundary *ClockBoundary `json:",omitempty"`
 	// These branches outlive the observed response. Timing cannot establish
 	// how much of each operation the caller waited for before responding.
 	Overrunning     []string          `json:",omitempty"`
@@ -228,8 +234,16 @@ func (c *compiler) span(x Span, pred []int) (int, error) {
 	if charged && call.Type == "rpc" {
 		at = c.node(x, "request", 0, []int{at}, x.ID)
 	}
-	children := []Span{}
-	for _, s := range c.children[x.ID] {
+	candidates := c.children[x.ID]
+	sort.Slice(candidates, func(i, j int) bool {
+		a, b := candidates[i], candidates[j]
+		if a.Start == b.Start {
+			return a.ID < b.ID
+		}
+		return a.Start < b.Start
+	})
+	children := make([]Span, 0, len(candidates))
+	for _, s := range candidates {
 		if s.Detached {
 			continue
 		}
@@ -241,6 +255,11 @@ func (c *compiler) span(x Span, pred []int) (int, error) {
 			continue
 		}
 		if s.Start < x.Start || s.End > x.End {
+			c.d.ClockBoundary = &ClockBoundary{
+				Parent: x.ID, Child: s.ID,
+				StartsEarlyNS: max(int64(0), x.Start-s.Start),
+				EndsLateNS:    max(int64(0), s.End-x.End),
+			}
 			return 0, fmt.Errorf("clock-boundary")
 		}
 		if s.Kind == "PRODUCER" || s.Kind == "CONSUMER" || len(s.Links) > 0 {
@@ -252,13 +271,6 @@ func (c *compiler) span(x Span, pred []int) (int, error) {
 		}
 		children = append(children, s)
 	}
-	sort.Slice(children, func(i, j int) bool {
-		a, b := children[i], children[j]
-		if a.Start == b.Start {
-			return a.ID < b.ID
-		}
-		return a.Start < b.Start
-	})
 	for i := 0; i < len(children); {
 		a := children[i]
 		end := a.End

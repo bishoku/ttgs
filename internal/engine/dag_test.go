@@ -84,9 +84,13 @@ func TestResponseBoundary(t *testing.T) {
 	// A cross-service boundary has no common clock evidence.
 	span := r.Spans[d.Overrunning[0]]
 	span.Service = "test/shop/another-service"
+	// A cross-service span starts 2 ms before the root and ends 30 ms after.
+	span.Start = r.Spans[r.Root].Start - 2e6
 	r.Spans[span.ID] = span
-	if got := Compile(r).Reason; got != "clock-boundary" {
-		t.Fatal(got)
+	invalid := Compile(r)
+	want := ClockBoundary{Parent: r.Root, Child: span.ID, StartsEarlyNS: 2e6, EndsLateNS: 30e6}
+	if invalid.Reason != "clock-boundary" || invalid.ClockBoundary == nil || *invalid.ClockBoundary != want {
+		t.Fatalf("reason=%q boundary=%+v, want %+v", invalid.Reason, invalid.ClockBoundary, want)
 	}
 }
 
