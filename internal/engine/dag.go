@@ -95,31 +95,27 @@ func (d DAG) Replay(extra map[string]int64) Replay {
 }
 
 type compiler struct {
-	d            DAG
-	r            Record
-	children     map[string][]Span
-	calls        map[string]Call
-	allowPartial bool
+	d        DAG
+	r        Record
+	children map[string][]Span
+	calls    map[string]Call
+	revision int
 }
 
 func Compile(r Record) DAG {
-	return compile(r, true)
+	return CompileRevision(r, 4)
 }
 
-// CompileBeforePartial reconstructs trace detail for pre-existing version 2 runs.
-func CompileBeforePartial(r Record) DAG {
-	return compile(r, false)
-}
-
-func compile(r Record, allowPartial bool) DAG {
-	c := compiler{d: DAG{Bounds: map[string]Interval{}}, r: r, children: map[string][]Span{}, calls: map[string]Call{}, allowPartial: allowPartial}
+// CompileRevision preserves the response model used by previously published runs.
+func CompileRevision(r Record, revision int) DAG {
+	c := compiler{d: DAG{Bounds: map[string]Interval{}}, r: r, children: map[string][]Span{}, calls: map[string]Call{}, revision: revision}
 	for _, k := range []string{"conflict", "negative", "multiple-roots", "ambiguous-server"} {
 		if r.Quality[k] > 0 {
 			c.d.Reason = k
 			return c.d
 		}
 	}
-	if !allowPartial && r.Quality["orphan"] > 0 {
+	if revision < 3 && r.Quality["orphan"] > 0 {
 		c.d.Reason = "orphan"
 		return c.d
 	}
@@ -156,7 +152,7 @@ func compile(r Record, allowPartial bool) DAG {
 		c.d.Reason = e.Error()
 		return c.d
 	}
-	if allowPartial && r.Quality["orphan"] > 0 {
+	if (revision >= 3 && r.Quality["orphan"] > 0) || (revision >= 4 && c.d.ClockBoundary != nil) {
 		// Require an observed call on the connected path before estimating RTT.
 		// A root with only disconnected calls can still be viewed as a waterfall.
 		connectedCall := false
@@ -168,6 +164,9 @@ func compile(r Record, allowPartial bool) DAG {
 		}
 		if !connectedCall {
 			c.d.Reason = "orphan"
+			if revision >= 4 && c.d.ClockBoundary != nil {
+				c.d.Reason = "clock-boundary"
+			}
 			return c.d
 		}
 		for id, span := range r.Spans {
@@ -255,15 +254,22 @@ func (c *compiler) span(x Span, pred []int) (int, error) {
 			continue
 		}
 		if s.Start < x.Start || s.End > x.End {
-			c.d.ClockBoundary = &ClockBoundary{
-				Parent: x.ID, Child: s.ID,
-				StartsEarlyNS: max(int64(0), x.Start-s.Start),
-				EndsLateNS:    max(int64(0), s.End-x.End),
+			recoverable := c.revision >= 4 && s.Join == ""
+			if c.d.ClockBoundary == nil || !recoverable {
+				c.d.ClockBoundary = &ClockBoundary{
+					Parent: x.ID, Child: s.ID,
+					StartsEarlyNS: max(int64(0), x.Start-s.Start),
+					EndsLateNS:    max(int64(0), s.End-x.End),
+				}
+			}
+			if recoverable {
+				c.omitBranch(s.ID, "clock-boundary")
+				continue
 			}
 			return 0, fmt.Errorf("clock-boundary")
 		}
 		if s.Kind == "PRODUCER" || s.Kind == "CONSUMER" || len(s.Links) > 0 {
-			if c.allowPartial && s.Join == "" {
+			if c.revision >= 3 && s.Join == "" {
 				c.omitBranch(s.ID, "unresolved-async")
 				continue
 			}

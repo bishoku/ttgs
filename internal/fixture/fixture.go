@@ -65,6 +65,11 @@ func PartialResponseTrace(i int) model.Trace {
 	return makeCase(i, "partial-response", "/partial-response", 180)
 }
 
+// CrossServiceBoundaryTrace has a 2 ms early start and 30 ms late end.
+func CrossServiceBoundaryTrace(i int) model.Trace {
+	return makeCase(i, "cross-service-boundary", "/cross-service-boundary", 180)
+}
+
 func makeCase(i int, c, route string, rootMS int) model.Trace {
 	trace := fmt.Sprintf("%032x", i+1)
 	base := (Epoch + int64(i)) * 1e9
@@ -129,6 +134,10 @@ func makeCase(i int, c, route string, rootMS int) model.Trace {
 		rpc(0, 2, "eeeeeeeeeeeeeeee", 30, 60)
 		task := add(0, root, "dispatch", "PRODUCER", 40, 100)
 		rpc(0, 9, task, 50, 90)
+	case "cross-service-boundary":
+		db(root, 0, 10, 20)
+		task := add(1, root, "dispatch", "INTERNAL", -2, 210)
+		rpc(1, 9, task, 170, 200)
 	case "response-boundary":
 		db(root, 0, 10, 20)
 		background := add(0, root, "dispatch", "INTERNAL", 160, 210)

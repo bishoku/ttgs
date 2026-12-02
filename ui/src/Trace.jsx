@@ -109,7 +109,7 @@ export default function Trace({ data, onClose }) {
         </div>
       )}
       {Object.entries(d.OmittedBranches || {}).map(([id, reason]) => (
-        <p key={id}><button onClick={() => selectSpan(id)}>{r.Spans[id].Op}</button> · {reason === "orphan" ? "Üst span kayıtta yok." : "Üst isteğin bu asenkron dalı bekleyip beklemediği belirsiz."} Yanıt tahmini bu dalı modellemiyor.</p>
+        <p key={id}><button onClick={() => selectSpan(id)}>{r.Spans[id].Op}</button> · {reason === "orphan" ? "Üst span kayıtta yok." : reason === "clock-boundary" ? "Span zamanları üst span ile uyuşmuyor." : "Üst isteğin bu asenkron dalı bekleyip beklemediği belirsiz."} Yanıt tahmini bu dalı modellemiyor.</p>
       ))}
       {d.Overrunning?.map(id => {
         const span = r.Spans[id];

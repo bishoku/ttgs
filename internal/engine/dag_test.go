@@ -81,13 +81,28 @@ func TestResponseBoundary(t *testing.T) {
 	if got := d.ScenarioReason(r, rules); got != "uncertain-response-dependency" {
 		t.Fatal(got)
 	}
-	// A cross-service boundary has no common clock evidence.
-	span := r.Spans[d.Overrunning[0]]
-	span.Service = "test/shop/another-service"
-	// A cross-service span starts 2 ms before the root and ends 30 ms after.
-	span.Start = r.Spans[r.Root].Start - 2e6
-	r.Spans[span.ID] = span
-	invalid := Compile(r)
+}
+
+func TestCrossServiceClockBoundary(t *testing.T) {
+	r := Normalize(fixture.CrossServiceBoundaryTrace(0))
+	db, background := r.Calls[0], r.Calls[1]
+	rules := map[EdgeKey]Match{Key(background): {NS: 30e6}}
+	invalid := CompileRevision(r, 3)
+	partial := Compile(r)
+	span := r.Spans[partial.ClockBoundary.Child]
+	delete(r.Spans, db.ID)
+	unmodeled := Compile(r)
+	if unmodeled.Reason != "clock-boundary" {
+		t.Fatal(unmodeled.Reason)
+	}
+	if partial.Reason != "" || partial.OmittedBranches[span.ID] != "clock-boundary" ||
+		partial.ScenarioReason(r, rules) != "uncertain-response-dependency" {
+		t.Fatalf("unexpected partial result: %+v", partial)
+	}
+	outcome := Simulate(r, partial, map[EdgeKey]Match{Key(db): {NS: 3e6}})
+	if outcome.Baseline.NS != 180e6 || outcome.Simulated.NS != 183e6 {
+		t.Fatal(outcome.Baseline.NS, outcome.Simulated.NS)
+	}
 	want := ClockBoundary{Parent: r.Root, Child: span.ID, StartsEarlyNS: 2e6, EndsLateNS: 30e6}
 	if invalid.Reason != "clock-boundary" || invalid.ClockBoundary == nil || *invalid.ClockBoundary != want {
 		t.Fatalf("reason=%q boundary=%+v, want %+v", invalid.Reason, invalid.ClockBoundary, want)

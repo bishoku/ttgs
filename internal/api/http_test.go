@@ -135,7 +135,7 @@ func workflowRequests(t *testing.T, a *App) (func(string, string, any, int, any)
 }
 
 func TestResponseBoundaryReplayFromExistingSnapshot(t *testing.T) {
-	source := &tempo.Source{URL: "http://fixture", Rate: 100000, Client: &http.Client{Transport: localTransport{fixture.TraceHandler(1, fixture.ResponseBoundaryTrace)}}}
+	source := &tempo.Source{URL: "http://fixture", Rate: 100000, Client: &http.Client{Transport: localTransport{fixture.TraceHandler(1, fixture.CrossServiceBoundaryTrace)}}}
 	app := New(t.TempDir(), "", source, 4)
 	call, wait := workflowRequests(t, app)
 	var job struct{ ID string }
@@ -182,7 +182,7 @@ func TestResponseBoundaryReplayFromExistingSnapshot(t *testing.T) {
 			t.Fatal(tc.target, report.Excluded)
 		}
 		if tc.eligible == 1 {
-			if report.Overall.Baseline.P95 != 180 || report.Overall.Simulated.P95 != 183 || detail.Outcome == nil || detail.Outcome.Simulated.NS != 183e6 {
+			if report.PartialModels != 1 || report.Overall.Baseline.P95 != 180 || report.Overall.Simulated.P95 != 183 || detail.Outcome == nil || detail.Outcome.Simulated.NS != 183e6 {
 				t.Fatal(report.Overall, detail)
 			}
 		} else if detail.Outcome != nil || detail.ScenarioReason != "uncertain-response-dependency" || report.Excluded[detail.ScenarioReason] != 1 {

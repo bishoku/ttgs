@@ -21,7 +21,7 @@ import (
 	"ttgs/internal/tempo"
 )
 
-const Version = "ttgs-3"
+const Version = "ttgs-4"
 
 type Job struct {
 	ID, Kind, State, Error, Dataset, Engine, Tenant string
@@ -174,9 +174,14 @@ func (x *Artifact) refreshResponseModel(version string) {
 		case "clock-boundary", "unresolved-async", "orphan":
 			x.DAG = engine.Compile(x.Record)
 		}
+	case "ttgs-3":
+		switch x.DAG.Reason {
+		case "clock-boundary", "unresolved-async", "orphan":
+			x.DAG = engine.CompileRevision(x.Record, 3)
+		}
 	case "ttgs-2":
 		if x.DAG.Reason == "clock-boundary" || x.DAG.Reason == "unresolved-async" {
-			x.DAG = engine.CompileBeforePartial(x.Record)
+			x.DAG = engine.CompileRevision(x.Record, 2)
 		}
 	}
 }
