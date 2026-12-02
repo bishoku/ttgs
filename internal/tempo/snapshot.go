@@ -1,7 +1,9 @@
 package tempo
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -39,6 +42,7 @@ type Manifest struct {
 	Version, Source, Tenant string
 	Spec                    Spec
 	Saturated               int
+	SkippedByLimit          int `json:",omitempty"`
 	Entries                 []Entry
 }
 
@@ -179,6 +183,24 @@ func (s *Source) Snapshot(ctx context.Context, dir string, p Spec, workers int, 
 		if err != nil {
 			return m, err
 		}
+		if p.MaxTraces > 0 && len(ids.IDs) > p.MaxTraces {
+			// Rank by ID hash to avoid favoring a particular window or ID prefix.
+			type candidate struct {
+				id   string
+				hash [sha256.Size]byte
+			}
+			ranked := make([]candidate, len(ids.IDs))
+			for i, id := range ids.IDs {
+				ranked[i] = candidate{id, sha256.Sum256([]byte(id))}
+			}
+			slices.SortFunc(ranked, func(a, b candidate) int { return bytes.Compare(a.hash[:], b.hash[:]) })
+			ids.SkippedByLimit = len(ids.IDs) - p.MaxTraces
+			ids.IDs = ids.IDs[:p.MaxTraces]
+			for i := range ids.IDs {
+				ids.IDs[i] = ranked[i].id
+			}
+			sortIDs(ids.IDs)
+		}
 		if err = store.Write(cp, ids); err != nil {
 			return m, err
 		}
@@ -186,6 +208,7 @@ func (s *Source) Snapshot(ctx context.Context, dir string, p Spec, workers int, 
 		return m, err
 	}
 	m.Saturated = ids.Saturated
+	m.SkippedByLimit = ids.SkippedByLimit
 	m.Entries = make([]Entry, len(ids.IDs))
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

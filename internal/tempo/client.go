@@ -118,10 +118,12 @@ type Spec struct {
 	Query      string
 	Limit      int
 	PerStratum int
+	MaxTraces  int `json:",omitempty"`
 }
 type Candidates struct {
-	IDs       []string
-	Saturated int
+	IDs            []string
+	Saturated      int
+	SkippedByLimit int `json:",omitempty"`
 }
 
 func (s *Source) Discover(ctx context.Context, p Spec) (Candidates, error) {

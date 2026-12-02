@@ -80,8 +80,8 @@ func (a *App) startDataset(r *http.Request) (any, error) {
 	if s.Limit == 0 {
 		s.Limit = 1000
 	}
-	if s.Start < 0 || s.End > s.Start+366*86400 || s.End <= s.Start || s.Limit < 1 || s.Limit > 10000 || s.PerStratum < 0 {
-		return nil, fail(400, "invalid UTC window or search limit")
+	if s.Start < 0 || s.End > s.Start+366*86400 || s.End <= s.Start || s.Limit < 1 || s.Limit > 10000 || s.PerStratum < 0 || s.MaxTraces < 0 || s.MaxTraces > 10000 {
+		return nil, fail(400, "invalid UTC window or trace limit")
 	}
 	id, e := a.Start(Job{Kind: "dataset", Spec: s})
 	return map[string]string{"id": id}, e

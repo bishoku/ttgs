@@ -178,6 +178,7 @@ type IngestionStats struct {
 	ElapsedMS                       int64
 	TracesPerSecond, BytesPerSpan   float64
 	SaturatedWindows                int
+	SkippedByLimit                  int `json:",omitempty"`
 }
 type Index struct {
 	Nodes           []string
@@ -201,6 +202,7 @@ func (a *App) dataset(ctx context.Context, j Job, progress func(int, int)) error
 	index := Index{Quality: map[string]int{}, Coverage: map[string]int{}, Endpoints: map[string]map[string]int{}, Examples: map[string]string{}}
 	index.Ingestion.ElapsedMS = time.Since(start).Milliseconds()
 	index.Ingestion.SaturatedWindows = m.Saturated
+	index.Ingestion.SkippedByLimit = m.SkippedByLimit
 	for _, entry := range m.Entries {
 		if entry.State == "ok" {
 			index.Ingestion.Fetched++

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 	"ttgs/internal/engine"
@@ -180,4 +181,33 @@ func TestResponseBoundaryReplayFromExistingSnapshot(t *testing.T) {
 			t.Fatal(report.Excluded, detail)
 		}
 	}
+}
+
+func TestSnapshotTraceLimit(t *testing.T) {
+	fixtureHandler := fixture.Handler(12)
+	var searches, fetches atomic.Int64
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/search" {
+			searches.Add(1)
+			if got := r.URL.Query().Get("limit"); got != "3" {
+				t.Errorf("Tempo limit = %q, want 3", got)
+			}
+		} else {
+			fetches.Add(1)
+		}
+		fixtureHandler.ServeHTTP(w, r)
+	})
+	source := &tempo.Source{URL: "http://fixture", Rate: 100000, Client: &http.Client{Transport: localTransport{handler}}}
+	call, wait := workflowRequests(t, New(t.TempDir(), "", source, 4))
+	spec := tempo.Spec{Start: fixture.Epoch, End: fixture.Epoch + 12, Query: "{}", Limit: 3, MaxTraces: 3}
+	var job struct{ ID string }
+	call("POST", "/api/datasets", spec, 202, &job)
+	wait(job.ID)
+	var manifest tempo.Manifest
+	call("GET", "/api/jobs/"+job.ID+"/manifest", nil, 200, &manifest)
+	if searches.Load() <= 1 || fetches.Load() != 3 || len(manifest.Entries) != 3 || manifest.SkippedByLimit != 9 {
+		t.Fatalf("searches=%d fetches=%d entries=%d skipped=%d", searches.Load(), fetches.Load(), len(manifest.Entries), manifest.SkippedByLimit)
+	}
+	spec.MaxTraces = 10001
+	call("POST", "/api/datasets", spec, 400, nil)
 }

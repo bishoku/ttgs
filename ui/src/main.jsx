@@ -23,6 +23,7 @@ function App() {
     [start, A] = useState("2025-12-01T00:00:00"),
     [end, Z] = useState("2025-12-01T00:02:00"),
     [query, Q] = useState("{}"),
+    [traceLimit, setTraceLimit] = useState(""),
     [tracking, track] = useState(null),
     [tab, S] = useState("Veri seti");
   const ds = jobs.filter((j) => j.Kind === "dataset" && j.State === "complete"),
@@ -185,6 +186,10 @@ function App() {
                       Start: Date.parse(start + "Z") / 1000,
                       End: Date.parse(end + "Z") / 1000,
                       Query: query,
+                      ...(traceLimit === "" ? {} : {
+                        Limit: Number(traceLimit),
+                        MaxTraces: Number(traceLimit),
+                      }),
                     }),
                   );
                 }}
@@ -214,7 +219,15 @@ function App() {
                     TraceQL
                     <input value={query} onChange={(e) => Q(e.target.value)} />
                   </label>
+                  <label>
+                    En fazla indirilecek trace
+                    <input type="number" min="1" max="10000" step="1"
+                      value={traceLimit} placeholder="Örn. 100"
+                      aria-describedby="snapshot-trace-limit-help"
+                      onChange={(e) => setTraceLimit(e.target.value)} />
+                  </label>
                 </div>
+                <p id="snapshot-trace-limit-help">Bu sınır Tempo aramalarına ve toplam indirmeye uygulanır. Boş bırakırsanız toplam indirme sınırı uygulanmaz.</p>
                 <button className="primary" disabled={busy}>
                   Snapshot oluştur
                 </button>
