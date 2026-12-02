@@ -61,3 +61,31 @@ func TestStaggeredSpawnAndEvidence(t *testing.T) {
 		t.Fatal(reason)
 	}
 }
+
+func TestResponseBoundary(t *testing.T) {
+	r := Normalize(fixture.ResponseBoundaryTrace(0))
+	d := Compile(r)
+	if d.Reason != "" || len(d.Overrunning) != 1 || len(d.UncertainCalls) != 1 {
+		t.Fatalf("unexpected response model: %+v", d)
+	}
+	db, background := r.Calls[0], r.Calls[1]
+	rules := map[EdgeKey]Match{Key(db): {NS: 3e6}}
+	if reason := d.ScenarioReason(r, rules); reason != "" {
+		t.Fatal(reason)
+	}
+	got := Simulate(r, d, rules)
+	if got.Baseline.NS != 180e6 || got.Simulated.NS != 183e6 {
+		t.Fatal(got.Baseline.NS, got.Simulated.NS)
+	}
+	rules[Key(background)] = Match{NS: 30e6}
+	if got := d.ScenarioReason(r, rules); got != "uncertain-response-dependency" {
+		t.Fatal(got)
+	}
+	// A cross-service boundary has no common clock evidence.
+	span := r.Spans[d.Overrunning[0]]
+	span.Service = "test/shop/another-service"
+	r.Spans[span.ID] = span
+	if got := Compile(r).Reason; got != "clock-boundary" {
+		t.Fatal(got)
+	}
+}

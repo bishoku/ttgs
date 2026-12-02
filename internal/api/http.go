@@ -124,6 +124,9 @@ func (a *App) trace(r *http.Request) (any, error) {
 	if e = store.Read(filepath.Join(a.dir(ds), "compiled", id+".json.gz"), &x); e != nil {
 		return nil, e
 	}
+	if j.Kind == "run" {
+		x.refreshResponseModel(j.Engine)
+	}
 	out := map[string]any{"trace": x}
 	if x.DAG.Reason == "" {
 		var idx Index
@@ -133,6 +136,10 @@ func (a *App) trace(r *http.Request) (any, error) {
 		rules, e := engine.CompileRules(j.Scenario, idx.Edges, idx.Nodes...)
 		if e != nil {
 			return nil, e
+		}
+		if reason := x.DAG.ScenarioReason(x.Record, rules); reason != "" {
+			out["scenarioReason"] = reason
+			return out, nil
 		}
 		o := engine.Simulate(x.Record, x.DAG, rules)
 		out["outcome"] = o

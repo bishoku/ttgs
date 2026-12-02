@@ -88,9 +88,13 @@ export default function Trace({ data, onClose }) {
               ` → ${latency(o.Simulated.NS)} (+${latency(o.Simulated.NS - o.Baseline.NS)})`}
           </strong>
         ) : (
-          "Dışlama · " + d.Reason
+          data.scenarioReason ? "Gözlenen istek süresi · " + latency(d.Observed) + ". Hedeflenen dal için yanıtın ne kadar beklediği belirlenemedi." : "Dışlama · " + d.Reason
         )}
       </p>
+      {d.Overrunning?.map(id => {
+        const span = r.Spans[id];
+        return <p key={id}><button onClick={() => selectSpan(id)}>{span.Op}</button> dalı, kök istek bittikten {latency(span.End - r.Spans[r.Root].End)} sonra kapandı. Bu dalın yanıt süresindeki payı belirsiz.</p>;
+      })}
       {data.scenario && impact && (
         <p>{explainImpact(impact, o.Applied, calls)}</p>
       )}

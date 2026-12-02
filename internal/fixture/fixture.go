@@ -53,6 +53,12 @@ func SamplingTrace(i int) model.Trace {
 	return makeCase(i, "parallel-db-40", "/tail", 180)
 }
 
+// ResponseBoundaryTrace has one foreground DB call and a branch that extends
+// beyond the root response. Neither branch has a TTGS attribute.
+func ResponseBoundaryTrace(i int) model.Trace {
+	return makeCase(i, "response-boundary", "/response-boundary", 180)
+}
+
 func makeCase(i int, c, route string, rootMS int) model.Trace {
 	trace := fmt.Sprintf("%032x", i+1)
 	base := (Epoch + int64(i)) * 1e9
@@ -112,6 +118,10 @@ func makeCase(i int, c, route string, rootMS int) model.Trace {
 		}
 		rpc(0, 7, root, 10, end, join)
 		rpc(0, 8, root, 10, 100, join)
+	case "response-boundary":
+		db(root, 0, 10, 20)
+		background := add(0, root, "dispatch", "INTERNAL", 160, 210)
+		rpc(0, 9, background, 170, 200)
 	case "detached":
 		rpc(0, 9, root, 170, 210, model.A("ttgs.detached", "true"))
 	case "missing":

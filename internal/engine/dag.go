@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 type Node struct {
@@ -17,6 +18,10 @@ type DAG struct {
 	Bounds   map[string]Interval
 	Observed int64
 	Reason   string
+	// These branches outlive the observed response. Timing cannot establish
+	// how much of each operation the caller waited for before responding.
+	Overrunning    []string `json:",omitempty"`
+	UncertainCalls []string `json:",omitempty"`
 }
 type Replay struct {
 	NS            int64
@@ -127,6 +132,8 @@ func Compile(r Record) DAG {
 		c.d.Reason = e.Error()
 		return c.d
 	}
+	sort.Strings(c.d.Overrunning)
+	sort.Strings(c.d.UncertainCalls)
 	c.d.Response = last
 	if diff := c.d.Replay(nil).NS - c.d.Observed; diff > max(int64(1e6), c.d.Observed/100) || -diff > max(int64(1e6), c.d.Observed/100) {
 		c.d.Reason = "baseline-error"
@@ -138,6 +145,35 @@ func (c *compiler) node(x Span, role string, ns int64, pred []int, charge string
 	c.d.Nodes = append(c.d.Nodes, Node{x.ID, x.Service, x.Op, role, charge, ns, pred})
 	return id
 }
+
+// Keep the observed foreground duration, without attributing any of it to
+// a branch whose response dependency cannot be recovered from timestamps.
+func (c *compiler) recordUncertainCalls(id string) {
+	if _, ok := c.calls[id]; ok {
+		c.d.UncertainCalls = append(c.d.UncertainCalls, id)
+	}
+	for _, child := range c.children[id] {
+		if !child.Detached {
+			c.recordUncertainCalls(child.ID)
+		}
+	}
+}
+
+func (d DAG) ScenarioReason(r Record, rules map[EdgeKey]Match) string {
+	if d.Reason != "" || len(d.UncertainCalls) == 0 {
+		return d.Reason
+	}
+	for _, call := range r.Calls {
+		if rules[Key(call)].NS > 0 {
+			i := sort.SearchStrings(d.UncertainCalls, call.ID)
+			if i < len(d.UncertainCalls) && d.UncertainCalls[i] == call.ID {
+				return "uncertain-response-dependency"
+			}
+		}
+	}
+	return ""
+}
+
 func (c *compiler) span(x Span, pred []int) (int, error) {
 	first := c.node(x, "start", 0, pred, "")
 	at := first
@@ -149,6 +185,13 @@ func (c *compiler) span(x Span, pred []int) (int, error) {
 	children := []Span{}
 	for _, s := range c.children[x.ID] {
 		if s.Detached {
+			continue
+		}
+		root := c.r.Spans[c.r.Root]
+		if s.Service == x.Service && s.Service == root.Service && !strings.HasSuffix(s.Service, "/") &&
+			s.Start >= x.Start && s.Start < x.End && s.End > root.End && s.Join == "" {
+			c.d.Overrunning = append(c.d.Overrunning, s.ID)
+			c.recordUncertainCalls(s.ID)
 			continue
 		}
 		if s.Start < x.Start || s.End > x.End {

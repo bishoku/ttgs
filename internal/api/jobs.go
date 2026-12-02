@@ -21,7 +21,7 @@ import (
 	"ttgs/internal/tempo"
 )
 
-const Version = "ttgs-1"
+const Version = "ttgs-2"
 
 type Job struct {
 	ID, Kind, State, Error, Dataset, Engine, Tenant string
@@ -164,6 +164,15 @@ type Artifact struct {
 	Record engine.Record
 	DAG    engine.DAG
 }
+
+// Older snapshots retain the normalized record. Re-evaluate only exclusions
+// the new compiler can resolve, without rewriting published artifacts.
+func (x *Artifact) refreshResponseModel(version string) {
+	if version == Version && (x.DAG.Reason == "clock-boundary" || x.DAG.Reason == "unresolved-async") {
+		x.DAG = engine.Compile(x.Record)
+	}
+}
+
 type IngestionStats struct {
 	Fetched, Spans, CompressedBytes int64
 	ElapsedMS                       int64
@@ -361,6 +370,7 @@ func (a *App) run(ctx context.Context, j Job, progress func(int, int)) error {
 			if e = store.Read(filepath.Join(dir, "compiled", entry.ID+".json.gz"), &x); e != nil {
 				return Row{}, e
 			}
+			x.refreshResponseModel(Version)
 			row = analyze(x, rules)
 			if entry.Weight > 0 {
 				row.Sample.W = entry.Weight
@@ -419,7 +429,7 @@ func (a *App) run(ctx context.Context, j Job, progress func(int, int)) error {
 }
 func analyze(x Artifact, rules map[engine.EdgeKey]engine.Match) Row {
 	r, d := x.Record, x.DAG
-	v := Row{Reason: d.Reason}
+	v := Row{Reason: d.ScenarioReason(r, rules)}
 	if v.Reason != "" {
 		return v
 	}

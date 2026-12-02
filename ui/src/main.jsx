@@ -400,8 +400,8 @@ function App() {
                   <div className="cards">
                     {[
                       ["Uygun trace", report.Overall.N],
-                      ["Ortalama artış", ms(report.Overall.MeanDelta) + " ms"],
-                      ["P95 değişimi", ms(report.Overall.P95Change) + " ms"],
+                      ["Ortalama artış", report.Overall.N ? ms(report.Overall.MeanDelta) + " ms" : "—"],
+                      ["P95 değişimi", report.Overall.N ? ms(report.Overall.P95Change) + " ms" : "—"],
                       ["Eşleşen çağrı", report.Matched],
                     ].map(([l, v]) => (
                       <article key={l}>
@@ -416,7 +416,8 @@ function App() {
                       {resultRules.map((rule, i) => <li key={i}>{rule.Target} · çağrı başına +{rule.AdditionalRTTMS} ms · {report.Hits?.[i] ?? 0} eşleşen çağrı</li>)}
                     </ul>
                   )}
-                  <Chart stats={report.Overall} />
+                  {report.Overall.N > 0 ? <Chart stats={report.Overall} /> : <p>Bu senaryoda etkisi hesaplanabilen istek bulunamadı.</p>}
+                  {report.Excluded["uncertain-response-dependency"] > 0 && <p>{report.Excluded["uncertain-response-dependency"]} istekte hedeflenen çağrı, yanıt sonrasında da süren bir dalda. Bu isteklerin RTT etkisi belirsiz.</p>}
                   <p>
                     {report.Scope?.includes("N/n") ? "Örnekleme ağırlıklarıyla hesaplandı" : "Gözlenen istekler eşit ağırlıkla hesaplandı"} · Dışlanan kayıt:{" "}
                     {Object.values(report.Excluded).reduce((a, b) => a + b, 0)}

@@ -6,9 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
+	"ttgs/internal/engine"
 	"ttgs/internal/fixture"
+	"ttgs/internal/store"
 	"ttgs/internal/tempo"
 )
 
@@ -128,4 +131,53 @@ func workflowRequests(t *testing.T, a *App) (func(string, string, any, int, any)
 		t.Fatal("job deadline")
 	}
 	return call, wait
+}
+
+func TestResponseBoundaryReplayFromExistingSnapshot(t *testing.T) {
+	source := &tempo.Source{URL: "http://fixture", Rate: 100000, Client: &http.Client{Transport: localTransport{fixture.TraceHandler(1, fixture.ResponseBoundaryTrace)}}}
+	app := New(t.TempDir(), "", source, 4)
+	call, wait := workflowRequests(t, app)
+	var job struct{ ID string }
+	call("POST", "/api/datasets", tempo.Spec{Start: fixture.Epoch, End: fixture.Epoch + 1, Query: "{}", Limit: 2}, 202, &job)
+	wait(job.ID)
+	dataset := job.ID
+	const traceID = "00000000000000000000000000000001"
+	path := filepath.Join(app.dir(dataset), "compiled", traceID+".json.gz")
+	var artifact Artifact
+	if err := store.Read(path, &artifact); err != nil {
+		t.Fatal(err)
+	}
+	artifact.DAG = engine.DAG{Reason: "clock-boundary", Observed: 180e6}
+	if err := store.Write(path, artifact); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		target   string
+		eligible int
+	}{
+		{"db/test/shop//orders-main", 1}, {"test/shop/audit", 0},
+	} {
+		call("POST", "/api/runs", struct {
+			Dataset  string
+			Scenario engine.Scenario
+		}{dataset, engine.Scenario{Rules: []engine.Rule{{Target: tc.target, AdditionalRTTMS: 3}}}}, 202, &job)
+		wait(job.ID)
+		var report Report
+		call("GET", "/api/jobs/"+job.ID+"/report", nil, 200, &report)
+		var detail struct {
+			Outcome        *engine.Outcome
+			ScenarioReason string
+		}
+		call("GET", "/api/jobs/"+job.ID+"/trace/"+traceID, nil, 200, &detail)
+		if report.Overall.N != tc.eligible {
+			t.Fatal(tc.target, report.Excluded)
+		}
+		if tc.eligible == 1 {
+			if report.Overall.Baseline.P95 != 180 || report.Overall.Simulated.P95 != 183 || detail.Outcome == nil || detail.Outcome.Simulated.NS != 183e6 {
+				t.Fatal(report.Overall, detail)
+			}
+		} else if detail.Outcome != nil || detail.ScenarioReason != "uncertain-response-dependency" || report.Excluded[detail.ScenarioReason] != 1 {
+			t.Fatal(report.Excluded, detail)
+		}
+	}
 }
