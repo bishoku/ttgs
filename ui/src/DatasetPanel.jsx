@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
-import { formatBytes, request, uploadImport } from "./client";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { formatBytes, request, sourceTypeLabel, uploadImport } from "./client";
+import SortableTable from "./SortableTable";
 
 export default function DatasetPanel({
   cfg,
@@ -10,6 +11,8 @@ export default function DatasetPanel({
   onBusyAction,
   onInfo,
   onOpenJob,
+  onRebuildDataset,
+  onDeleteJob,
   onJobStarted,
   onJobsRefresh,
 }) {
@@ -31,6 +34,8 @@ export default function DatasetPanel({
   const [uploadPct, setUploadPct] = useState(null);
   const [localDir, setLocalDir] = useState({ enabled: false, files: [] });
   const [selectedLocal, setSelectedLocal] = useState([]);
+  const [historyTab, setHistoryTab] = useState("datasets");
+  const [simDatasetFilter, setSimDatasetFilter] = useState("");
   const fileInputRef = useRef(null);
 
   useEffect(() => {
@@ -141,6 +146,381 @@ export default function DatasetPanel({
   }
 
   const activeJob = jobs.find((j) => j.ID === activeDatasetId);
+
+  const datasetJobs = useMemo(
+    () => jobs.filter((j) => j.Kind === "dataset"),
+    [jobs],
+  );
+  const runJobs = useMemo(
+    () => jobs.filter((j) => j.Kind === "run"),
+    [jobs],
+  );
+  const datasetMap = useMemo(
+    () => new Map(datasetJobs.map((j) => [j.ID, j])),
+    [datasetJobs],
+  );
+  const runCountByDataset = useMemo(() => {
+    const m = new Map();
+    for (const r of runJobs) {
+      m.set(r.Dataset, (m.get(r.Dataset) || 0) + 1);
+    }
+    return m;
+  }, [runJobs]);
+
+  const filteredRunJobs = useMemo(() => {
+    if (!simDatasetFilter) return runJobs;
+    return runJobs.filter((j) => j.Dataset === simDatasetFilter);
+  }, [runJobs, simDatasetFilter]);
+
+  const activeJobsNotice = useMemo(
+    () => jobs.filter((j) => ["running", "queued"].includes(j.State)),
+    [jobs],
+  );
+
+  function datasetDesc(j) {
+    if (!j) return "—";
+    if (j.Spec?.SourceType === "import" || j.Spec?.SourceType === "rebuild") {
+      return j.Spec?.ImportLabel || sourceTypeLabel(j.Spec);
+    }
+    return j.Spec?.Query || "{}";
+  }
+
+  function renderJobActions(j, opts = {}) {
+    const isActive = ["running", "queued"].includes(j.State);
+    const outdated =
+      j.Kind === "dataset" && cfg?.engine && j.Engine !== cfg.engine;
+    const depCount = runCountByDataset.get(j.ID) || 0;
+    return (
+      <div className="action-row">
+        {j.State === "complete" ? (
+          <>
+            <button type="button" onClick={() => onOpenJob(j)}>
+              {opts.openLabel || "Aç"}
+            </button>
+            {j.Kind === "dataset" && onRebuildDataset && (
+              <button
+                type="button"
+                className={outdated ? "primary-outline" : ""}
+                disabled={busy}
+                title={`Kayıtlı trace’lerden ${cfg?.engine || "güncel motor"} ile yeni snapshot oluştur`}
+                onClick={() => onRebuildDataset(j)}
+              >
+                Yeniden oluştur
+              </button>
+            )}
+          </>
+        ) : (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              onBusyAction(() =>
+                request(
+                  "jobs/" + j.ID + "/" + (isActive ? "cancel" : "resume"),
+                  {},
+                ),
+              )
+            }
+          >
+            {isActive ? "İptal" : "Devam"}
+          </button>
+        )}
+        {onDeleteJob && !isActive && (
+          <button
+            type="button"
+            className="danger-outline"
+            disabled={busy}
+            title={
+              j.Kind === "dataset" && depCount > 0
+                ? `Snapshot ve bağlı ${depCount} simülasyonu sil`
+                : "Kaydı kalıcı olarak sil"
+            }
+            onClick={() => onDeleteJob(j, depCount)}
+          >
+            Sil
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  const datasetColumns = useMemo(
+    () => [
+      {
+        key: "id",
+        label: "Snapshot",
+        type: "text",
+        sortValue: (j) => j.ID,
+        render: (j) => (
+          <>
+            <code>{j.ID.slice(0, 8)}</code>
+            {j.ID === activeDatasetId && (
+              <>
+                {" "}
+                <span className="badge status-recommended">Aktif</span>
+              </>
+            )}
+          </>
+        ),
+      },
+      {
+        key: "source",
+        label: "Kaynak / Etiket",
+        type: "text",
+        sortValue: (j) => `${sourceTypeLabel(j.Spec)} ${datasetDesc(j)}`,
+        render: (j) => (
+          <div className="row-identity">
+            <div className="row-title-line">
+              <span className="badge">{sourceTypeLabel(j.Spec)}</span>
+              <strong>{datasetDesc(j)}</strong>
+            </div>
+            {j.Spec?.SourceDataset && (
+              <small className="muted-id">
+                Kaynak: <code>{j.Spec.SourceDataset.slice(0, 8)}</code>
+              </small>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "engine",
+        label: "Motor",
+        type: "text",
+        sortValue: (j) => j.Engine || "",
+        render: (j) => {
+          const outdated = cfg?.engine && j.Engine !== cfg.engine;
+          return (
+            <>
+              <code>{j.Engine || "—"}</code>
+              {outdated && (
+                <>
+                  {" "}
+                  <span
+                    className="badge sev-medium"
+                    title={`Güncel sürüm: ${cfg.engine}`}
+                  >
+                    Eski
+                  </span>
+                </>
+              )}
+            </>
+          );
+        },
+      },
+      {
+        key: "started",
+        label: "Tarih (UTC)",
+        type: "text",
+        defaultDirection: "descending",
+        sortValue: (j) => j.Started || "",
+        render: (j) => (
+          <small>{(j.Started || "").slice(0, 19).replace("T", " ")}</small>
+        ),
+      },
+      {
+        key: "state",
+        label: "Durum / Trace",
+        type: "text",
+        sortValue: (j) => `${j.State} ${j.Done}`,
+        render: (j) => {
+          const isActive = ["running", "queued"].includes(j.State);
+          const depCount = runCountByDataset.get(j.ID) || 0;
+          return (
+            <div className="row-identity">
+              <div>
+                <span className={`badge state-${j.State}`}>{j.State}</span>{" "}
+                {isActive && j.Total > 0 ? (
+                  <progress value={j.Done} max={j.Total} />
+                ) : null}{" "}
+                <small>
+                  {j.Done} / {j.Total}
+                </small>
+              </div>
+              {depCount > 0 && (
+                <small className="muted">{depCount} simülasyon</small>
+              )}
+              {j.Error && <small className="err-text">{j.Error}</small>}
+            </div>
+          );
+        },
+      },
+      {
+        key: "action",
+        label: "İşlem",
+        render: (j) => renderJobActions(j, { openLabel: "Aç" }),
+      },
+    ],
+    [activeDatasetId, busy, cfg?.engine, runCountByDataset],
+  );
+
+  const runColumns = useMemo(
+    () => [
+      {
+        key: "scenario",
+        label: "Senaryo",
+        type: "text",
+        sortValue: (j) => `${j.Scenario?.Name || ""} ${j.ID}`,
+        render: (j) => (
+          <div className="row-identity">
+            <strong>{j.Scenario?.Name || j.ID.slice(0, 8)}</strong>
+            <small className="muted-id">
+              <code>{j.ID.slice(0, 8)}</code>
+            </small>
+          </div>
+        ),
+      },
+      {
+        key: "dataset",
+        label: "Bağlı Snapshot",
+        type: "text",
+        sortValue: (j) => j.Dataset || "",
+        render: (j) => {
+          const parent = datasetMap.get(j.Dataset);
+          return (
+            <div className="row-identity">
+              <code>{(j.Dataset || "").slice(0, 8) || "—"}</code>
+              {parent && (
+                <small className="muted-id">{datasetDesc(parent)}</small>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        key: "engine",
+        label: "Motor",
+        type: "text",
+        sortValue: (j) => j.Engine || "",
+        render: (j) => <code>{j.Engine || "—"}</code>,
+      },
+      {
+        key: "started",
+        label: "Tarih (UTC)",
+        type: "text",
+        defaultDirection: "descending",
+        sortValue: (j) => j.Started || "",
+        render: (j) => (
+          <small>{(j.Started || "").slice(0, 19).replace("T", " ")}</small>
+        ),
+      },
+      {
+        key: "state",
+        label: "Durum / İlerleme",
+        type: "text",
+        sortValue: (j) => `${j.State} ${j.Done}`,
+        render: (j) => {
+          const isActive = ["running", "queued"].includes(j.State);
+          return (
+            <div className="row-identity">
+              <div>
+                <span className={`badge state-${j.State}`}>{j.State}</span>{" "}
+                {isActive && j.Total > 0 ? (
+                  <progress value={j.Done} max={j.Total} />
+                ) : null}{" "}
+                <small>
+                  {j.Done} / {j.Total}
+                </small>
+              </div>
+              {j.Error && <small className="err-text">{j.Error}</small>}
+            </div>
+          );
+        },
+      },
+      {
+        key: "action",
+        label: "İşlem",
+        render: (j) => renderJobActions(j, { openLabel: "Sonucu aç" }),
+      },
+    ],
+    [busy, cfg?.engine, datasetMap],
+  );
+
+  const allColumns = useMemo(
+    () => [
+      {
+        key: "kind",
+        label: "Tür",
+        type: "text",
+        sortValue: (j) => j.Kind,
+        render: (j) => (
+          <span className={`badge ${j.Kind}`}>
+            {j.Kind === "dataset" ? "Snapshot" : "Simülasyon"}
+          </span>
+        ),
+      },
+      {
+        key: "desc",
+        label: "Açıklama",
+        type: "text",
+        sortValue: (j) =>
+          j.Kind === "dataset" ? datasetDesc(j) : j.Scenario?.Name || j.ID,
+        render: (j) => (
+          <div className="row-identity">
+            <strong>
+              {j.Kind === "dataset"
+                ? datasetDesc(j)
+                : j.Scenario?.Name || j.ID.slice(0, 8)}
+            </strong>
+            <small className="muted-id">
+              <code>{j.ID.slice(0, 8)}</code>{" "}
+              {j.Kind === "dataset"
+                ? `· ${sourceTypeLabel(j.Spec)}`
+                : `· Snapshot ${(j.Dataset || "").slice(0, 8)}`}
+            </small>
+          </div>
+        ),
+      },
+      {
+        key: "engine",
+        label: "Motor",
+        type: "text",
+        sortValue: (j) => j.Engine || "",
+        render: (j) => <code>{j.Engine || "—"}</code>,
+      },
+      {
+        key: "started",
+        label: "Tarih (UTC)",
+        type: "text",
+        defaultDirection: "descending",
+        sortValue: (j) => j.Started || "",
+        render: (j) => (
+          <small>{(j.Started || "").slice(0, 19).replace("T", " ")}</small>
+        ),
+      },
+      {
+        key: "state",
+        label: "Durum / İlerleme",
+        type: "text",
+        sortValue: (j) => `${j.State} ${j.Done}`,
+        render: (j) => {
+          const isActive = ["running", "queued"].includes(j.State);
+          return (
+            <div className="row-identity">
+              <div>
+                <span className={`badge state-${j.State}`}>{j.State}</span>{" "}
+                {isActive && j.Total > 0 ? (
+                  <progress value={j.Done} max={j.Total} />
+                ) : null}{" "}
+                <small>
+                  {j.Done} / {j.Total}
+                </small>
+              </div>
+              {j.Error && <small className="err-text">{j.Error}</small>}
+            </div>
+          );
+        },
+      },
+      {
+        key: "action",
+        label: "İşlem",
+        render: (j) =>
+          renderJobActions(j, {
+            openLabel: j.Kind === "dataset" ? "Aç" : "Sonucu aç",
+          }),
+      },
+    ],
+    [activeDatasetId, busy, cfg?.engine, runCountByDataset],
+  );
 
   return (
     <>
@@ -477,87 +857,99 @@ export default function DatasetPanel({
       )}
 
       <section>
-        <h2>İş geçmişi</h2>
+        <div className="section-head">
+          <h2>İş geçmişi</h2>
+          <div className="segmented" role="tablist" aria-label="İş geçmişi görünümü">
+            {[
+              ["datasets", `Snapshotlar (${datasetJobs.length})`],
+              ["runs", `Simülasyonlar (${runJobs.length})`],
+              ["all", `Tümü (${jobs.length})`],
+            ].map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                role="tab"
+                aria-selected={historyTab === k}
+                aria-pressed={historyTab === k}
+                onClick={() => setHistoryTab(k)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {activeJobsNotice.length > 0 && (
+          <div className="run-status" role="status">
+            <strong>{activeJobsNotice.length} aktif iş çalışıyor:</strong>{" "}
+            {activeJobsNotice
+              .map(
+                (j) =>
+                  `${j.Kind === "dataset" ? "Snapshot" : "Simülasyon"} (${j.ID.slice(0, 8)}: ${j.Done}/${j.Total})`,
+              )
+              .join(" · ")}
+          </div>
+        )}
+
         {!jobs.length ? (
           <p className="muted">Henüz snapshot veya simülasyon işi oluşturulmadı.</p>
+        ) : historyTab === "datasets" ? (
+          <SortableTable
+            title="Snapshot geçmişi"
+            columns={datasetColumns}
+            rows={datasetJobs}
+            initialSortKey="started"
+            initialDirection="descending"
+            searchPlaceholder="Snapshot veya etiket ara…"
+            searchValue={(j) =>
+              `${j.ID} ${sourceTypeLabel(j.Spec)} ${datasetDesc(j)} ${j.Engine || ""}`
+            }
+            emptyText="Henüz snapshot oluşturulmadı."
+            rowKey={(j) => j.ID}
+          />
+        ) : historyTab === "runs" ? (
+          <SortableTable
+            title="Simülasyon geçmişi"
+            columns={runColumns}
+            rows={filteredRunJobs}
+            initialSortKey="started"
+            initialDirection="descending"
+            searchPlaceholder="Senaryo veya snapshot ara…"
+            searchValue={(j) =>
+              `${j.ID} ${j.Scenario?.Name || ""} ${j.Dataset || ""} ${j.Engine || ""}`
+            }
+            emptyText="Bu filtreye uygun simülasyon işi bulunamadı."
+            rowKey={(j) => j.ID}
+            toolbarExtra={
+              <label className="inline-search">
+                <span>Snapshot</span>
+                <select
+                  value={simDatasetFilter}
+                  onChange={(e) => setSimDatasetFilter(e.target.value)}
+                >
+                  <option value="">Tüm snapshotlar</option>
+                  {datasetJobs.map((d) => (
+                    <option key={d.ID} value={d.ID}>
+                      {d.ID.slice(0, 8)} · {datasetDesc(d)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            }
+          />
         ) : (
-          <div
-            tabIndex={0}
-            role="region"
-            aria-label="İş geçmişi"
-            className="table-wrapper"
-          >
-            <table>
-              <thead>
-                <tr>
-                  <th>İş</th>
-                  <th>Tür / Kaynak</th>
-                  <th>Durum</th>
-                  <th className="num">İlerleme</th>
-                  <th>İşlem</th>
-                </tr>
-              </thead>
-              <tbody>
-                {jobs.map((j) => {
-                  const isActive = ["running", "queued"].includes(j.State);
-                  const sourceLabel =
-                    j.Kind === "dataset"
-                      ? j.Spec?.SourceType === "import"
-                        ? `İçe Aktarım · ${j.Spec?.ImportLabel || "dosya"}`
-                        : `Tempo · ${j.Spec?.Query || "{}"}`
-                      : `Simülasyon · ${j.Scenario?.Name || j.Dataset?.slice(0, 8)}`;
-                  return (
-                    <tr key={j.ID}>
-                      <td>
-                        <code>{j.ID.slice(0, 8)}</code>
-                      </td>
-                      <td>
-                        <span className={`badge ${j.Kind}`}>{j.Kind}</span>{" "}
-                        {sourceLabel}
-                      </td>
-                      <td>
-                        <span className={`badge state-${j.State}`}>
-                          {j.State}
-                        </span>{" "}
-                        {j.Error && <small className="err-text">{j.Error}</small>}
-                      </td>
-                      <td className="num">
-                        {isActive && j.Total > 0 ? (
-                          <progress value={j.Done} max={j.Total} />
-                        ) : null}{" "}
-                        {j.Done} / {j.Total}
-                      </td>
-                      <td>
-                        {j.State === "complete" ? (
-                          <button type="button" onClick={() => onOpenJob(j)}>
-                            Aç
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              onBusyAction(() =>
-                                request(
-                                  "jobs/" +
-                                    j.ID +
-                                    "/" +
-                                    (isActive ? "cancel" : "resume"),
-                                  {},
-                                ),
-                              )
-                            }
-                          >
-                            {isActive ? "İptal" : "Devam"}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <SortableTable
+            title="Tüm işler"
+            columns={allColumns}
+            rows={jobs}
+            initialSortKey="started"
+            initialDirection="descending"
+            searchPlaceholder="İş, senaryo veya kaynak ara…"
+            searchValue={(j) =>
+              `${j.ID} ${j.Kind} ${datasetDesc(j)} ${j.Scenario?.Name || ""} ${j.Engine || ""}`
+            }
+            rowKey={(j) => j.ID}
+          />
         )}
       </section>
     </>

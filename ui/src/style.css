@@ -1186,3 +1186,18 @@ dialog::backdrop {
 .mult-field {
   max-width: 110px;
 }
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+button.danger-outline {
+  border-color: #e2a29b;
+  color: #8b2015;
+  background: transparent;
+}
+button.danger-outline:hover:not(:disabled) {
+  background: #fde8e5;
+  border-color: #c85c51;
+}

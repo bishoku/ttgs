@@ -482,3 +482,88 @@ func TestColocationAPIAndFullRunExecution(t *testing.T) {
 		t.Fatalf("expected P95Change=3 on recommended co-location run, got %+v", rep.Overall)
 	}
 }
+
+func TestDatasetRebuildAndJobDeletion(t *testing.T) {
+	source := &tempo.Source{URL: "http://fixture", Tenant: "pilot", Rate: 100000, Client: &http.Client{Transport: localTransport{fixture.Handler(12)}}}
+	app := New(t.TempDir(), "", source, 4)
+	call, wait := workflowRequests(t, app)
+
+	// 1. Create initial dataset ds1 and downgrade its stored Engine to simulate legacy snapshot.
+	var job struct{ ID string }
+	call("POST", "/api/datasets", tempo.Spec{Start: fixture.Epoch, End: fixture.Epoch + 12, Query: "{}", Limit: 3}, 202, &job)
+	wait(job.ID)
+	ds1 := job.ID
+
+	var stored Job
+	if err := store.Read(filepath.Join(app.dir(ds1), "job.json"), &stored); err != nil {
+		t.Fatal(err)
+	}
+	stored.Engine = "ttgs-5"
+	if err := store.Write(filepath.Join(app.dir(ds1), "job.json"), stored); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Rebuild snapshot from saved traces without touching Tempo.
+	call("POST", "/api/jobs/"+ds1+"/rebuild", map[string]any{"Label": "Rebuilt Pilot"}, 202, &job)
+	wait(job.ID)
+	ds2 := job.ID
+
+	var rebuilt Job
+	call("GET", "/api/jobs/"+ds2, nil, 200, &rebuilt)
+	if rebuilt.State != "complete" || rebuilt.Engine != Version || rebuilt.Spec.SourceType != "rebuild" || rebuilt.Spec.SourceDataset != ds1 || rebuilt.Spec.ImportLabel != "Rebuilt Pilot" {
+		t.Fatalf("unexpected rebuilt dataset job: %+v", rebuilt)
+	}
+	var idx2 Index
+	call("GET", "/api/jobs/"+ds2+"/index", nil, 200, &idx2)
+	if idx2.Ingestion.Fetched != 12 {
+		t.Fatalf("expected 12 rebuilt traces, got %+v", idx2.Ingestion)
+	}
+
+	// 3. Create two simulation runs on ds1, delete one individually, then cascade-delete ds1.
+	var runA, runB string
+	for _, ms := range []int{2, 5} {
+		call("POST", "/api/runs", map[string]any{
+			"Dataset": ds1,
+			"Scenario": map[string]any{
+				"Name":  "Run",
+				"Rules": []any{map[string]any{"Target": "db/test/shop//orders-main", "AdditionalRTTMS": ms}},
+			},
+		}, 202, &job)
+		wait(job.ID)
+		if runA == "" {
+			runA = job.ID
+		} else {
+			runB = job.ID
+		}
+	}
+
+	var delRes struct{ Deleted []string }
+	call("DELETE", "/api/jobs/"+runA, nil, 200, &delRes)
+	if len(delRes.Deleted) != 1 || delRes.Deleted[0] != runA {
+		t.Fatalf("unexpected single run delete result: %+v", delRes)
+	}
+	call("GET", "/api/jobs/"+runA, nil, 404, nil)
+	call("GET", "/api/jobs/"+runB, nil, 200, nil)
+
+	call("DELETE", "/api/jobs/"+ds1, nil, 200, &delRes)
+	if len(delRes.Deleted) != 2 {
+		t.Fatalf("expected ds1 and dependent runB deleted, got %+v", delRes)
+	}
+	call("GET", "/api/jobs/"+ds1, nil, 404, nil)
+	call("GET", "/api/jobs/"+runB, nil, 404, nil)
+
+	// 4. Rebuilt snapshot ds2 and a new run on ds2 remain fully functional after ds1 is purged.
+	call("POST", "/api/runs", map[string]any{
+		"Dataset": ds2,
+		"Scenario": map[string]any{
+			"Name":  "Post-delete Run",
+			"Rules": []any{map[string]any{"Target": "db/test/shop//orders-main", "AdditionalRTTMS": 3}},
+		},
+	}, 202, &job)
+	wait(job.ID)
+	var rep Report
+	call("GET", "/api/jobs/"+job.ID+"/report", nil, 200, &rep)
+	if rep.Overall.N != 11 || rep.Overall.P95Change != 120 {
+		t.Fatalf("unexpected report on rebuilt snapshot after source deletion: %+v", rep.Overall)
+	}
+}

@@ -40,16 +40,32 @@ def main():
             verify_registration(conn, manifest)
             print('verified', args.id, len(manifest['parts']), 'parts')
             return
-        job=root/args.id/'job.json'
-        if not job.is_file() or json.loads(job.read_text())['Kind']!='dataset':raise ValueError('dataset required')
-        selected=[args.id]
-        for path in root.glob('*/job.json'):
-            item=json.loads(path.read_text())
-            if item['Dataset']==args.id:selected.append(item['ID'])
-        print('dataset and dependent runs:',*selected)
-        if not args.apply:return
-        conn.execute('delete from ttgs_publications where tenant=%s and dataset_id=%s',(tenant,args.id))
-        conn.commit()
-        # Remove the dataset last, so an interrupted cleanup can be resumed.
-        for job_id in reversed(selected):shutil.rmtree(root/job_id)
+        job = root / args.id / 'job.json'
+        if not job.is_file():
+            raise ValueError('job not found')
+        meta = json.loads(job.read_text())
+        if meta['Kind'] == 'dataset':
+            selected = [item['ID'] for path in root.glob('*/job.json')
+                        if (item := json.loads(path.read_text())).get('Dataset') == args.id]
+            selected.append(args.id)
+            print('dataset and dependent runs:', *selected)
+            if not args.apply:
+                return
+            try:
+                conn.execute('delete from ttgs_publications where tenant=%s and dataset_id=%s', (tenant, args.id))
+                conn.commit()
+            except psycopg.errors.UndefinedTable:
+                conn.rollback()
+            for job_id in selected:
+                shutil.rmtree(root / job_id, ignore_errors=True)
+        else:
+            print('run:', args.id)
+            if not args.apply:
+                return
+            try:
+                conn.execute('delete from ttgs_publications where tenant=%s and job_id=%s', (tenant, args.id))
+                conn.commit()
+            except psycopg.errors.UndefinedTable:
+                conn.rollback()
+            shutil.rmtree(root / args.id, ignore_errors=True)
 if __name__=='__main__':main()

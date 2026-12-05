@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"time"
+	"bytes"
 	"ttgs/internal/engine"
 	"ttgs/internal/store"
 	"ttgs/internal/tempo"
@@ -86,6 +88,73 @@ func (a *App) startDataset(r *http.Request) (any, error) {
 	id, e := a.Start(Job{Kind: "dataset", Spec: s})
 	return map[string]string{"id": id}, e
 }
+func (a *App) rebuildDataset(r *http.Request) (any, error) {
+	src, e := a.complete(r.PathValue("id"), "dataset")
+	if e != nil {
+		return nil, e
+	}
+	var body struct {
+		Label      string
+		PerStratum *int
+		MaxTraces  *int
+	}
+	if r.Body != nil {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+		if err != nil {
+			return nil, fail(400, err.Error())
+		}
+		if len(bytes.TrimSpace(raw)) > 0 {
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			if err := decode(r, &body); err != nil {
+				return nil, err
+			}
+		}
+	}
+	spec := src.Spec
+	spec.SourceType = "rebuild"
+	spec.SourceDataset = src.ID
+	spec.ImportFiles = nil
+	spec.LocalImport = false
+	label := strings.TrimSpace(body.Label)
+	if label == "" {
+		base := strings.TrimSpace(src.Spec.ImportLabel)
+		if base == "" {
+			if src.Spec.SourceType == "import" {
+				base = "İçe Aktarım " + src.ID[:8]
+			} else {
+				base = "Tempo " + src.ID[:8]
+			}
+		}
+		label = base + " · " + Version
+	}
+	spec.ImportLabel = label
+	if body.PerStratum != nil {
+		if *body.PerStratum < 0 || *body.PerStratum > 10000 {
+			return nil, fail(400, "invalid PerStratum")
+		}
+		spec.PerStratum = *body.PerStratum
+	}
+	if body.MaxTraces != nil {
+		if *body.MaxTraces < 0 || *body.MaxTraces > 250000 {
+			return nil, fail(400, "invalid MaxTraces")
+		}
+		spec.MaxTraces = *body.MaxTraces
+	}
+	id, e := a.Start(Job{Kind: "dataset", Spec: spec})
+	if e != nil {
+		return nil, e
+	}
+	return map[string]string{"id": id}, nil
+}
+
+func (a *App) deleteJob(r *http.Request) (any, error) {
+	deleted, err := a.Delete(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"deleted": deleted}, nil
+}
+
 func (a *App) startRun(r *http.Request) (any, error) {
 	var p struct {
 		Dataset  string
@@ -241,6 +310,8 @@ func (a *App) Handler() http.Handler {
 	m.HandleFunc("POST /api/runs", respond(202, a.startRun))
 	m.HandleFunc("GET /api/jobs", respond(200, func(r *http.Request) (any, error) { return a.List(), nil }))
 	m.HandleFunc("GET /api/jobs/{id}", respond(200, func(r *http.Request) (any, error) { return a.load(r.PathValue("id")) }))
+	m.HandleFunc("DELETE /api/jobs/{id}", respond(200, a.deleteJob))
+	m.HandleFunc("POST /api/jobs/{id}/rebuild", respond(202, a.rebuildDataset))
 	m.HandleFunc("GET /api/jobs/{id}/events", a.events)
 	m.HandleFunc("POST /api/jobs/{id}/cancel", respond(202, func(r *http.Request) (any, error) {
 		if !a.cancel(r.PathValue("id")) {

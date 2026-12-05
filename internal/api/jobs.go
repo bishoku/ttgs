@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -41,6 +42,7 @@ type App struct {
 	active                        map[string]context.CancelFunc
 	slots                         chan struct{}
 	Export                        func(context.Context, string, Job) error
+	Purge                         func(context.Context, string) error
 }
 
 var ident = regexp.MustCompile("^[a-f0-9]{32}$")
@@ -263,6 +265,8 @@ func (a *App) datasetJob(ctx context.Context, j *Job, progress func(int, int)) e
 				_ = os.RemoveAll(filepath.Join(dir, "staging"))
 			}
 		}
+	} else if j.Spec.SourceType == "rebuild" {
+		m, e = rebuildManifestAndTraces(ctx, a.dir(j.Spec.SourceDataset), dir, j.Spec, progress)
 	} else {
 		m, e = a.Source.Snapshot(ctx, dir, j.Spec, a.Workers, progress)
 	}
@@ -547,6 +551,113 @@ func (a *App) run(ctx context.Context, j Job, progress func(int, int)) error {
 	rep.ElapsedMS = time.Since(start).Milliseconds()
 	return store.Write(filepath.Join(a.dir(j.ID), "summary.json"), rep)
 }
+func linkOrCopyFile(src, dst string) error {
+	if err := os.Link(src, dst); err == nil {
+		return nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		_ = os.Remove(dst)
+		return err
+	}
+	return out.Close()
+}
+
+func rebuildManifestAndTraces(ctx context.Context, srcDir, dstDir string, spec tempo.Spec, progress func(int, int)) (tempo.Manifest, error) {
+	var src tempo.Manifest
+	if err := store.Read(filepath.Join(srcDir, "manifest.json"), &src); err != nil {
+		return tempo.Manifest{}, err
+	}
+	tracesDir := filepath.Join(dstDir, "traces")
+	if err := os.MkdirAll(tracesDir, 0700); err != nil {
+		return tempo.Manifest{}, err
+	}
+	entries := make([]tempo.Entry, 0, len(src.Entries))
+	for i, entry := range src.Entries {
+		if err := ctx.Err(); err != nil {
+			return tempo.Manifest{}, err
+		}
+		srcTrace := filepath.Join(srcDir, "traces", entry.ID+".json.gz")
+		if _, err := os.Stat(srcTrace); err == nil {
+			if err := linkOrCopyFile(srcTrace, filepath.Join(tracesDir, entry.ID+".json.gz")); err != nil {
+				return tempo.Manifest{}, err
+			}
+			entry.State = "ok"
+			entry.Weight = 0
+			entry.Stratum = ""
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return tempo.Manifest{}, err
+		} else {
+			entry.State = "missing"
+		}
+		entries = append(entries, entry)
+		progress(i+1, len(src.Entries))
+	}
+	return tempo.Manifest{
+		Version:        Version,
+		Source:         "rebuild",
+		Tenant:         src.Tenant,
+		Spec:           spec,
+		Saturated:      src.Saturated,
+		SkippedByLimit: src.SkippedByLimit,
+		Entries:        entries,
+	}, nil
+}
+
+// Delete removes a completed/failed/canceled run or dataset (plus dependent runs).
+func (a *App) Delete(ctx context.Context, id string) ([]string, error) {
+	if !ident.MatchString(id) {
+		return nil, os.ErrNotExist
+	}
+	a.mu.Lock()
+	target, err := a.load(id)
+	if err != nil {
+		a.mu.Unlock()
+		return nil, err
+	}
+	if target.Tenant != a.Source.Tenant {
+		a.mu.Unlock()
+		return nil, fail(403, "tenant mismatch")
+	}
+	var toDelete []string
+	if target.Kind == "dataset" {
+		for _, item := range a.List() {
+			if item.Kind == "run" && item.Dataset == id {
+				toDelete = append(toDelete, item.ID)
+			}
+		}
+	}
+	toDelete = append(toDelete, id)
+	for _, jid := range toDelete {
+		if a.active[jid] != nil {
+			a.mu.Unlock()
+			return nil, fail(409, "aktif çalışan iş silinemez; önce iptal edin")
+		}
+	}
+	a.mu.Unlock()
+
+	if a.Purge != nil {
+		if err := a.Purge(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	for _, jid := range toDelete {
+		if err := os.RemoveAll(a.dir(jid)); err != nil {
+			return nil, err
+		}
+	}
+	return toDelete, nil
+}
+
 func analyze(x Artifact, rules map[engine.EdgeKey]engine.Match, strictAsync, bestEffort bool) Row {
 	r, d := x.Record, x.DAG
 	v := Row{

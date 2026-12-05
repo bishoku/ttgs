@@ -82,6 +82,16 @@ func main() {
 			cmd.Stderr = os.Stderr
 			return cmd.Run()
 		}
+		if os.Getenv("DATABASE_URL") != "" {
+			adminScript := filepath.Join(filepath.Dir(script), "admin.py")
+			if _, err := os.Stat(adminScript); err == nil {
+				app.Purge = func(ctx context.Context, id string) error {
+					cmd := exec.CommandContext(ctx, "python3", adminScript, "purge", id, "--apply")
+					cmd.Stderr = os.Stderr
+					return cmd.Run()
+				}
+			}
+		}
 	}
 	app.Recover()
 	server := &http.Server{Addr: env("LISTEN_ADDR", ":8080"), Handler: app.Handler(), ReadHeaderTimeout: 10 * time.Second}

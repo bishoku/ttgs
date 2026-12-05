@@ -57,6 +57,7 @@ export default function SimulationView({
   launchRun,
   compare,
   onCompare,
+  onDeleteRun,
   inspect,
 }) {
   const [editorOpen, setEditorOpen] = useState(!run);
@@ -524,6 +525,16 @@ export default function SimulationView({
             </label>
           )}
           <div className="sim-control-actions">
+            {activeRunJob && !running && onDeleteRun && (
+              <button
+                type="button"
+                className="danger-outline"
+                disabled={busy}
+                onClick={() => onDeleteRun(activeRunJob)}
+              >
+                Senaryoyu sil
+              </button>
+            )}
             <button
               type="button"
               className={editorOpen ? "" : "primary-sm"}

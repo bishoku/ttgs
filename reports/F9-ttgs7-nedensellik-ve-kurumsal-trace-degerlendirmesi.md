@@ -30,9 +30,13 @@
   - `Rule.RTTMultiplier` (`(0, 100]`): Büyük fetch / cursor roundtrip'leri için sorgu başı ağ turu çarpanı eklendi.
   - `Scenario.BestEffort` ve `Outcome.UncertainHits`: Belirsiz/orphan yan dallara sahip kısmi trace'lerde dahi ana bağlı kritik yol tahmini çalıştırılabilir.
   - `jobs.Version = "ttgs-7"` ve `Artifact.Engine` alanı ile mevcut snapshot'lar yeni çalıştırmalarda ve birlikte taşıma analizinde otomatik `ttgs-7`'ye yükselir.
-- **Arayüz Güncellemeleri ([Trace.jsx](file:///Users/barishoku/devel/ttgs/ui/src/Trace.jsx), [ScenarioEditor.jsx](file:///Users/barishoku/devel/ttgs/ui/src/ScenarioEditor.jsx), [DatasetPanel.jsx](file:///Users/barishoku/devel/ttgs/ui/src/DatasetPanel.jsx), [style.css](file:///Users/barishoku/devel/ttgs/ui/src/style.css)):**
+- **Arayüz Güncellemeleri ([Trace.jsx](file:///Users/barishoku/devel/ttgs/ui/src/Trace.jsx), [ScenarioEditor.jsx](file:///Users/barishoku/devel/ttgs/ui/src/ScenarioEditor.jsx), [DatasetPanel.jsx](file:///Users/barishoku/devel/ttgs/ui/src/DatasetPanel.jsx), [SimulationView.jsx](file:///Users/barishoku/devel/ttgs/ui/src/SimulationView.jsx), [main.jsx](file:///Users/barishoku/devel/ttgs/ui/src/main.jsx), [style.css](file:///Users/barishoku/devel/ttgs/ui/src/style.css)):**
   - Trace modalında 10+ tekil satır yerine gruplanmış açılır/kapanır **"Ön-plan yanıtından izole edilen asenkron dallar"** (`async-producer` dahil) ve **"Senkron kurtarma ve saat hizalama"** panelleri ile `Senkron kurtarılan` rozeti eklendi.
   - Senaryo editörüne `RTT çarpanı` girişi ve 3 kademeli **Nedensellik politikası** (`Standart` / `Esnek Best-Effort` / `Katı`) eklendi; Veri seti özetine `Senkron zarf kurtarılan` kartı eklendi.
+- **Snapshot Yeniden Oluşturma, Ayrık İş Geçmişi ve Kayıt Silme ([http.go](file:///Users/barishoku/devel/ttgs/internal/api/http.go), [jobs.go](file:///Users/barishoku/devel/ttgs/internal/api/jobs.go), [admin.py](file:///Users/barishoku/devel/ttgs/deploy/admin.py), [DatasetPanel.jsx](file:///Users/barishoku/devel/ttgs/ui/src/DatasetPanel.jsx)):**
+  - `POST /api/jobs/{id}/rebuild`: Kayıtlı `traces/*.json.gz` ve `manifest.json` üzerinden Tempo'ya gitmeden mevcut motor (`ttgs-7`) ile yeni snapshot üretir (hardlink + fallback kopya).
+  - `DELETE /api/jobs/{id}`: Simülasyon kayıtlarını tekil, snapshot'ları ise bağlı simülasyonlarla birlikte (`deploy/admin.py` ile opsiyonel PostgreSQL temizliği dahil) güvenle siler.
+  - **İş geçmişi** bölümü `Snapshotlar`, `Simülasyonlar` ve `Tümü` sekmelerine ayrıldı; `Simülasyonlar` sekmesine snapshot filtresi, `Snapshotlar` sekmesine motor sürüm rozeti (`Eski` uyarısı + `Yeniden oluştur`) ve tüm kayıtlara `Sil` düğmesi eklendi.
 
 ---
 
@@ -40,13 +44,13 @@
 
 - **Ortam ve Koşul:** Yerel macOS çalışma alanı (`/Users/barishoku/devel/ttgs`), Go test runner (HTTP handler + bellek/geçici dizin transport; canlı container/tarayıcı çalıştırılmadı).
 - `go test -race -count=1 ./...`: **GEÇTİ**
-  - `ttgs/cmd/ttgs`: `1.362s`
-  - `ttgs/internal/api`: `37.890s`
-  - `ttgs/internal/engine`: `1.950s`
-  - `ttgs/internal/tempo`: `2.646s`
+  - `ttgs/cmd/ttgs`: `1.785s`
+  - `ttgs/internal/api`: `39.255s`
+  - `ttgs/internal/engine`: `1.504s`
+  - `ttgs/internal/tempo`: `2.755s`
 - `go vet ./...`: **GEÇTİ**
-- `(cd ui && npm run build)`: **GEÇTİ** (`vite v7.3.6`, 35 modül, `397ms`)
-- `(cd ui/visuals && npm run build)`: **GEÇTİ** (`esbuild`, `142ms`, `../dist/visualizations.js` `671.3kb`)
+- `(cd ui && npm run build)`: **GEÇTİ** (`vite v7.3.6`, 35 modül, `388ms`)
+- `(cd ui/visuals && npm run build)`: **GEÇTİ** (`esbuild`, `131ms`, `../dist/visualizations.js` `671.3kb`)
 - `python3 -m py_compile deploy/export.py deploy/admin.py scripts/smoke.py scripts/check_mock_paths.py scripts/seed_tempo.py`: **GEÇTİ**
 - `docker compose config -q`: **GEÇTİ**
 - `find ui -name '*.test.*' -o -name '*.spec.*'`: Boş (test dosyası eklenmedi).
@@ -54,6 +58,7 @@
   - `TestEnterpriseNormalizationDedupeMultiRootAndRetries`: Otomatik JDBC sarmalayıcı tekilleştirme (`deduped-wrapper=1`), v1.17 `messaging.destination`, `POST → customer` isimlendirme, ikincil `PRODUCER` kök ayıklama ve ardışık 2 retry `SERVER` çağrısı doğrulandı.
   - `TestTTGS7EnterpriseSpringHibernateKafkaRecovery`: `/mrt/login.json` örüntüsünde (`Session.saveOrUpdate`, `Criteria.list`, `CustomerController`, `deduped-wrapper` JDBC ve 3 Kafka `publish` span'i) `OmittedBranches=0`, `UncertainCalls=0`, 3 fiziksel `internet.world` DB sorgusu üzerinde `+3 ms` ile `306 ms -> 315 ms` (`+9 ms`) ve `RTTMultiplier=2` ile `+18 ms` doğrulandı.
   - `TestRTTMultiplierAndBestEffortUncertain`: `BestEffort=true` iken kısmi orphan dal dışındaki bağlı DB sorgusunda `+6 ms` simülasyonu ve `UncertainHits` kaydı doğrulandı.
+  - `TestDatasetRebuildAndJobDeletion`: Eski `ttgs-5` etiketli snapshot'ın kayıtlı trace'lerden `ttgs-7` ile yeniden oluşturulması, tekil simülasyon silme, snapshot + bağlı simülasyon kaskad silme sonrası yeniden oluşturulan snapshot'ın sağlam kalması doğrulandı.
 
 ---
 

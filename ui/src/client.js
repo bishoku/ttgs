@@ -1,10 +1,11 @@
-export async function request(path, body) {
+export async function request(path, body, method) {
+  const reqMethod = method || (body === undefined ? "GET" : "POST");
   const response = await fetch(
     "/api/" + path,
     body === undefined
-      ? {}
+      ? { method: reqMethod }
       : {
-          method: "POST",
+          method: reqMethod,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         },
@@ -61,6 +62,13 @@ export const short = (id) => id?.split("/").filter(Boolean).at(-1) || id;
 export const isDB = (id) => typeof id === "string" && id.startsWith("db/");
 
 export const typedShort = (id) => (isDB(id) ? `${short(id)} (DB)` : short(id));
+
+export const sourceTypeLabel = (spec) =>
+  spec?.SourceType === "rebuild"
+    ? "Yeniden Derleme"
+    : spec?.SourceType === "import"
+      ? "Toplu İçe Aktarım"
+      : "Tempo";
 
 export const cluster = (id) =>
   id?.startsWith("db/")

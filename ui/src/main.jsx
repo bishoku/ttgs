@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { request } from "./client";
+import { request, sourceTypeLabel } from "./client";
 import { decodeIndex } from "./indexWire";
 import DatasetPanel from "./DatasetPanel";
 import Topology from "./Topology";
@@ -184,6 +184,52 @@ function App() {
       }),
     );
 
+  const rebuildDataset = (dsJob) =>
+    action(async () => {
+      const res = await request(`jobs/${dsJob.ID}/rebuild`, {});
+      setWatchedJobId(res.id);
+      F(
+        `${dsJob.ID.slice(0, 8)} snapshot’ındaki kayıtlı trace’lerden yeni snapshot (${res.id.slice(0, 8)}) oluşturuluyor.`,
+      );
+      await refreshJobs();
+    });
+
+  const deleteJob = (targetJob, depCount = 0) => {
+    const label =
+      targetJob.Kind === "dataset"
+        ? depCount > 0
+          ? `${targetJob.ID.slice(0, 8)} snapshot’ı ve buna bağlı ${depCount} simülasyon kalıcı olarak silinecek. Devam edilsin mi?`
+          : `${targetJob.ID.slice(0, 8)} snapshot’ı kalıcı olarak silinecek. Devam edilsin mi?`
+        : `${targetJob.Scenario?.Name || targetJob.ID.slice(0, 8)} simülasyonu kalıcı olarak silinecek. Devam edilsin mi?`;
+    if (typeof window !== "undefined" && !window.confirm(label)) return;
+    action(async () => {
+      const res = await request(`jobs/${targetJob.ID}`, undefined, "DELETE");
+      const deletedSet = new Set(res?.deleted || [targetJob.ID]);
+      if (deletedSet.has(run)) {
+        R("");
+        P(null);
+        B(null);
+        T(null);
+      }
+      if (deletedSet.has(id)) {
+        I("");
+        X(null);
+        R("");
+        P(null);
+        B(null);
+        T(null);
+      }
+      if (tracking && deletedSet.has(tracking.id)) track(null);
+      if (deletedSet.has(watchedJobId)) setWatchedJobId("");
+      await refreshJobs();
+      F(
+        deletedSet.size > 1
+          ? `${deletedSet.size} kayıt silindi.`
+          : "Kayıt silindi.",
+      );
+    });
+  };
+
   const launchRun = (scenario, switchTab = false) =>
     action(async () => {
       const result = await request("runs", { Dataset: id, Scenario: scenario });
@@ -325,6 +371,8 @@ function App() {
             onInfo={F}
             onJobStarted={setWatchedJobId}
             onJobsRefresh={refreshJobs}
+            onRebuildDataset={rebuildDataset}
+            onDeleteJob={deleteJob}
             onOpenJob={(j) => {
               if (j.Kind === "dataset") {
                 I(j.ID);
@@ -356,8 +404,9 @@ function App() {
                   {ds.map((j) => (
                     <option key={j.ID} value={j.ID}>
                       {j.ID.slice(0, 8)} ·{" "}
-                      {j.Spec?.SourceType === "import"
-                        ? j.Spec?.ImportLabel || "İçe Aktarım"
+                      {j.Spec?.SourceType === "import" ||
+                      j.Spec?.SourceType === "rebuild"
+                        ? j.Spec?.ImportLabel || sourceTypeLabel(j.Spec)
                         : "Tempo"}{" "}
                       · {j.Done} trace · {j.Started.slice(0, 19)}
                     </option>
@@ -367,9 +416,7 @@ function App() {
               {activeDatasetJob && index && (
                 <div className="snapshot-meta">
                   <span className="badge">
-                    {activeDatasetJob.Spec?.SourceType === "import"
-                      ? "Toplu İçe Aktarım"
-                      : "Tempo"}
+                    {sourceTypeLabel(activeDatasetJob.Spec)}
                   </span>
                   <span>
                     {index.Ingestion?.Fetched ?? 0} trace ·{" "}
@@ -470,6 +517,7 @@ function App() {
                 );
               else B(null);
             }}
+            onDeleteRun={deleteJob}
             inspect={showTrace}
           />
         )}
