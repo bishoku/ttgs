@@ -9,7 +9,7 @@ function modules() {
   ));
 }
 
-export function Network({ edges, id, onSelect }) {
+export function Network({ edges, id, onSelect, impacts = [] }) {
   const el = useRef(null),
     [status, F] = useState("");
   useEffect(() => {
@@ -18,7 +18,7 @@ export function Network({ edges, id, onSelect }) {
     modules()
       .then((m) => {
         if (live && edges.length)
-          stop = m.topology(el.current, edges, id, onSelect);
+          stop = m.topology(el.current, edges, id, onSelect, impacts);
       })
       .catch(
         () =>
@@ -31,7 +31,7 @@ export function Network({ edges, id, onSelect }) {
       live = false;
       stop?.();
     };
-  }, [edges, id, onSelect]);
+  }, [edges, id, onSelect, impacts]);
   return status ? (
     <p>{status}</p>
   ) : (
@@ -55,7 +55,47 @@ export function Chart({ stats }) {
       stop?.();
     };
   }, [stats]);
-  return ok ? <div style={{ height: 240 }} ref={el} /> : null;
+  return ok ? <div style={{ height: 260 }} ref={el} /> : null;
+}
+
+export function EndpointImpactChart({ endpoints, onSelectTrace }) {
+  const el = useRef(null),
+    [ok, F] = useState(true);
+  useEffect(() => {
+    let live = true,
+      stop;
+    modules()
+      .then((m) => {
+        if (live && endpoints?.length)
+          stop = m.endpointImpactChart(el.current, endpoints, onSelectTrace);
+      })
+      .catch(() => live && F(false));
+    return () => {
+      live = false;
+      stop?.();
+    };
+  }, [endpoints, onSelectTrace]);
+  return ok ? <div style={{ height: 260 }} ref={el} /> : null;
+}
+
+export function ColocationChart({ steps, recommendedStep }) {
+  const el = useRef(null),
+    [ok, F] = useState(true);
+  useEffect(() => {
+    let live = true,
+      stop;
+    modules()
+      .then((m) => {
+        if (live && steps?.length)
+          stop = m.colocationCurveChart(el.current, steps, recommendedStep);
+      })
+      .catch(() => live && F(false));
+    return () => {
+      live = false;
+      stop?.();
+    };
+  }, [steps, recommendedStep]);
+  return ok ? <div style={{ height: 260 }} ref={el} /> : null;
 }
 
 const trimText = (s, max = 26) =>

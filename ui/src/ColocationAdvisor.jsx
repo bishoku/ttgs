@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ms, request, short } from "./client";
+import { ColocationChart } from "./Visuals";
 import SortableTable from "./SortableTable";
 
 const STATUS_LABELS = {
@@ -39,6 +40,7 @@ export default function ColocationAdvisor({
     return firstDB ? [firstDB] : [];
   });
   const [search, setSearch] = useState("");
+  const [kindFilter, setKindFilter] = useState("all");
   const [rttMS, setRttMS] = useState("3");
   const [maxAdd, setMaxAdd] = useState("5");
   const [pinEntries, setPinEntries] = useState(true);
@@ -61,13 +63,16 @@ export default function ColocationAdvisor({
 
   const filteredCatalog = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = q
-      ? catalog.filter((n) => n.toLowerCase().includes(q))
-      : catalog;
+    const list = catalog.filter((n) => {
+      if (kindFilter === "db" && !n.startsWith("db/")) return false;
+      if (kindFilter === "service" && n.startsWith("db/")) return false;
+      if (q && !n.toLowerCase().includes(q)) return false;
+      return true;
+    });
     const pinnedTop = list.filter((n) => anchors.includes(n));
     const rest = list.filter((n) => !anchors.includes(n));
     return [...pinnedTop, ...rest].slice(0, 120);
-  }, [catalog, search, anchors]);
+  }, [catalog, search, kindFilter, anchors]);
 
   async function analyze(e) {
     e.preventDefault();
@@ -136,21 +141,30 @@ export default function ColocationAdvisor({
         label: "ΔP95 (ms)",
         type: "number",
         sortValue: (s) => s.Stats.P95Change,
-        render: (s) => ms(s.Stats.P95Change),
+        render: (s) => (
+          <strong className={s.Stats.P95Change > 10 ? "delta-pos" : ""}>
+            {s.Stats.P95Change > 0 ? "+" : ""}
+            {ms(s.Stats.P95Change)} ms
+          </strong>
+        ),
       },
       {
         key: "mean",
         label: "Ort. artış (ms)",
         type: "number",
         sortValue: (s) => s.Stats.MeanDelta,
-        render: (s) => ms(s.Stats.MeanDelta),
+        render: (s) => `${ms(s.Stats.MeanDelta)} ms`,
       },
       {
         key: "red",
         label: "Kazanç (%)",
         type: "number",
         sortValue: (s) => s.ReductionPct,
-        render: (s) => `${ms(s.ReductionPct)}%`,
+        render: (s) => (
+          <span className={s.ReductionPct > 0 ? "gain" : ""}>
+            {s.ReductionPct > 0 ? `-%${ms(s.ReductionPct)}` : "Baz"}
+          </span>
+        ),
       },
       {
         key: "action",
@@ -159,9 +173,12 @@ export default function ColocationAdvisor({
           <button
             type="button"
             disabled={busy}
+            className={
+              plan && s.Step === plan.RecommendedStep ? "primary-outline" : ""
+            }
             onClick={() => onLaunchScenario(s.Scenario)}
           >
-            Bu grubu tam simüle et
+            Tam simüle et →
           </button>
         ),
       },
@@ -176,7 +193,12 @@ export default function ColocationAdvisor({
         label: "Servis / Veritabanı",
         type: "text",
         sortValue: (c) => c.Service,
-        render: (c) => <code>{c.Service}</code>,
+        render: (c) => (
+          <div className="row-identity">
+            <strong>{short(c.Service)}</strong>
+            <small className="muted-id">{c.Service}</small>
+          </div>
+        ),
       },
       {
         key: "status",
@@ -190,45 +212,57 @@ export default function ColocationAdvisor({
         ),
       },
       {
-        key: "toMoved",
-        label: "Taşınanlarla çağrı",
+        key: "balance",
+        label: "Çağrı çekim dengesi (Taşınan vs Kalan)",
         type: "number",
-        sortValue: (c) => c.CallsToMoved,
-        render: (c) => c.CallsToMoved.toLocaleString("tr-TR"),
-      },
-      {
-        key: "toStay",
-        label: "Kalanlarla çağrı",
-        type: "number",
-        sortValue: (c) => c.CallsToStay,
-        render: (c) => c.CallsToStay.toLocaleString("tr-TR"),
-      },
-      {
-        key: "soloMean",
-        label: "Tek başına Ort. artış (ms)",
-        type: "number",
-        sortValue: (c) => c.SoloMeanDelta,
-        render: (c) =>
-          c.Status === "anchor" || c.Status === "pinned"
-            ? "—"
-            : ms(c.SoloMeanDelta),
+        defaultDirection: "descending",
+        sortValue: (c) => c.CallsToMoved - c.CallsToStay,
+        render: (c) => {
+          const total = Math.max(1, c.CallsToMoved + c.CallsToStay);
+          const movedPct = (c.CallsToMoved * 100) / total;
+          return (
+            <div className="coupling-wrap">
+              <div className="coupling-bar" title={`Taşınanlarla: ${c.CallsToMoved} · Kalanlarla: ${c.CallsToStay}`}>
+                <span className="coupling-moved" style={{ width: `${movedPct}%` }} />
+                <span
+                  className="coupling-stay"
+                  style={{ width: `${100 - movedPct}%` }}
+                />
+              </div>
+              <small>
+                <strong className="gain">{c.CallsToMoved.toLocaleString("tr-TR")}</strong>{" "}
+                taşınan · {c.CallsToStay.toLocaleString("tr-TR")} kalan
+              </small>
+            </div>
+          );
+        },
       },
       {
         key: "soloP95",
-        label: "Tek başına ΔP95 (ms)",
+        label: "Tek başına ΔP95",
         type: "number",
         sortValue: (c) => c.SoloP95Change,
         render: (c) =>
           c.Status === "anchor" || c.Status === "pinned"
             ? "—"
-            : ms(c.SoloP95Change),
+            : `${c.SoloP95Change > 0 ? "+" : ""}${ms(c.SoloP95Change)} ms`,
+      },
+      {
+        key: "soloMean",
+        label: "Tek başına Ort. artış",
+        type: "number",
+        sortValue: (c) => c.SoloMeanDelta,
+        render: (c) =>
+          c.Status === "anchor" || c.Status === "pinned"
+            ? "—"
+            : `${c.SoloMeanDelta > 0 ? "+" : ""}${ms(c.SoloMeanDelta)} ms`,
       },
       {
         key: "note",
         label: "Değerlendirme",
         type: "text",
         sortValue: (c) => c.Note,
-        render: (c) => c.Note,
+        render: (c) => <small>{c.Note}</small>,
       },
     ],
     [],
@@ -242,23 +276,84 @@ export default function ColocationAdvisor({
       <section>
         <h2>Birlikte taşıma (Co-Location) danışmanı</h2>
         <p className="muted">
-          Taşınacak veritabanı veya servisi seçin. Motor, tüm uygun isteklerin
-          Execution DAG kritik yolları üzerinde DC kesit maliyetini hesaplayarak
-          ek gecikmeyi en aza indiren birlikte taşıma grubunu önerir.
+          Farklı veri merkezine taşınacak ana veritabanı veya servisi seçin.
+          Motor, tüm uygun isteklerin kritik yolları üzerinde DC geçiş
+          maliyetini hesaplayarak ek gecikmeyi en aza indiren birlikte taşıma
+          grubunu bulur.
         </p>
-        <form onSubmit={analyze}>
-          <div className="controls">
+
+        <form onSubmit={analyze} className="colo-grid">
+          <div className="colo-left">
+            <div className="selected-chips">
+              <small>Seçili ana hedefler ({anchors.length}):</small>
+              <div className="badge-row">
+                {anchors.map((a) => (
+                  <button
+                    key={a}
+                    type="button"
+                    className="chip-btn"
+                    title="Seçimden çıkar"
+                    onClick={() => setAnchors(anchors.filter((x) => x !== a))}
+                  >
+                    {short(a)} ×
+                  </button>
+                ))}
+                {anchors.length === 0 && (
+                  <small className="err-text">En az bir hedef seçin</small>
+                )}
+              </div>
+            </div>
+            <div className="controls">
+              <label>
+                Ana hedef ara
+                <input
+                  type="search"
+                  value={search}
+                  placeholder="DB veya servis filtrele…"
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </label>
+              <label>
+                Tür
+                <select
+                  value={kindFilter}
+                  onChange={(e) => setKindFilter(e.target.value)}
+                >
+                  <option value="all">Tümü</option>
+                  <option value="db">Veritabanları</option>
+                  <option value="service">Servisler</option>
+                </select>
+              </label>
+            </div>
+            <div className="check-grid scroll-sm">
+              {filteredCatalog.map((id) => {
+                const checked = anchors.includes(id);
+                return (
+                  <label key={id} className="check-item">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) =>
+                        setAnchors(
+                          e.target.checked
+                            ? [...anchors, id]
+                            : anchors.filter((x) => x !== id),
+                        )
+                      }
+                    />
+                    <span>
+                      {id.startsWith("db/") && <span className="badge db">DB</span>}{" "}
+                      <code>{id}</code>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="colo-right">
             <label>
-              Ana hedef(ler) ara
-              <input
-                type="search"
-                value={search}
-                placeholder="DB veya servis filtrele…"
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </label>
-            <label>
-              DC’ler arası ek RTT (ms)
+              DC1 ↔ DC2 arası ek RTT (ms)
               <input
                 type="number"
                 min="0.1"
@@ -270,7 +365,7 @@ export default function ColocationAdvisor({
               />
             </label>
             <label>
-              En fazla ek servis
+              En fazla ek servis sayısı
               <input
                 type="number"
                 min="1"
@@ -281,32 +376,6 @@ export default function ColocationAdvisor({
                 onChange={(e) => setMaxAdd(e.target.value)}
               />
             </label>
-          </div>
-          <div className="check-grid scroll-sm">
-            {filteredCatalog.map((id) => {
-              const checked = anchors.includes(id);
-              return (
-                <label key={id} className="check-item">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={(e) =>
-                      setAnchors(
-                        e.target.checked
-                          ? [...anchors, id]
-                          : anchors.filter((x) => x !== id),
-                      )
-                    }
-                  />
-                  <span>
-                    {id.startsWith("db/") && <span className="badge db">DB</span>}{" "}
-                    <code>{id}</code>
-                  </span>
-                </label>
-              );
-            })}
-          </div>
-          <div className="check-row">
             <label className="mode-toggle">
               <input
                 type="checkbox"
@@ -323,48 +392,90 @@ export default function ColocationAdvisor({
               />
               Diğer veritabanlarını mevcut DC’de sabit tut
             </label>
+            <button
+              className="primary"
+              disabled={loading || busy || anchors.length === 0}
+            >
+              {loading ? "Hesaplanıyor…" : "Birlikte taşıma analizi çalıştır"}
+            </button>
           </div>
-          <button
-            className="primary"
-            disabled={loading || busy || anchors.length === 0}
-          >
-            {loading ? "Hesaplanıyor…" : "Birlikte taşıma analizi çalıştır"}
-          </button>
         </form>
       </section>
 
       {plan && rec && step0 && (
         <section>
-          <h2>Optimizasyon sonucu</h2>
-          <p className="muted">
-            {plan.SampledTraces.toLocaleString("tr-TR")} trace örneği üzerinde
-            değerlendirildi (toplam uygun: {plan.TotalEligible.toLocaleString("tr-TR")}).
-          </p>
-          <div className="cards">
-            <article>
-              <small>Yalnız hedef ΔP95 → Önerilen ΔP95</small>
-              <strong>
-                {ms(step0.Stats.P95Change)} → {ms(rec.Stats.P95Change)} ms
-              </strong>
-            </article>
-            <article>
-              <small>Ağırlıklı gecikme kazancı</small>
-              <strong>%{ms(rec.ReductionPct)}</strong>
-            </article>
-            <article>
-              <small>DC geçiş çağrısı (önce → sonra)</small>
-              <strong>
-                {step0.CrossDCCalls.toLocaleString("tr-TR")} →{" "}
-                {rec.CrossDCCalls.toLocaleString("tr-TR")}
-              </strong>
-            </article>
-            <article>
-              <small>Önerilen taşınacak paket</small>
-              <strong>{rec.Moved.length} düğüm</strong>
-            </article>
+          <div className="section-head">
+            <div>
+              <h2>Önerilen taşıma stratejisi</h2>
+              <p className="muted">
+                {plan.SampledTraces.toLocaleString("tr-TR")} trace örneği
+                üzerinde değerlendirildi (toplam uygun:{" "}
+                {plan.TotalEligible.toLocaleString("tr-TR")}).
+              </p>
+            </div>
+            <button
+              type="button"
+              className="primary-sm"
+              disabled={busy}
+              onClick={() => onLaunchScenario(rec.Scenario)}
+            >
+              Önerilen paketi tam simüle et →
+            </button>
           </div>
 
-          <h3>Adım adım birlikte taşıma eğrisi</h3>
+          <div className="vs-grid">
+            <div className="vs-card bad">
+              <small>YALNIZ HEDEF TAŞINIRSA · ADIM #0</small>
+              <h3>+{ms(step0.Stats.P95Change)} ms P95 artışı</h3>
+              <p>
+                Ortalama artış: <strong>+{ms(step0.Stats.MeanDelta)} ms</strong>{" "}
+                · DC geçişi:{" "}
+                <strong>{step0.CrossDCCalls.toLocaleString("tr-TR")}</strong>{" "}
+                çağrı
+              </p>
+              <div className="badge-row">
+                {(step0.Moved || []).map((id) => (
+                  <code key={id} className="chip">
+                    {short(id)}
+                  </code>
+                ))}
+              </div>
+            </div>
+
+            <div className="vs-arrow">
+              <span className="badge state-complete">
+                -%{ms(rec.ReductionPct)} ek yük azalması
+              </span>
+              <span className="arrow-glyph" aria-hidden="true">
+                →
+              </span>
+            </div>
+
+            <div className="vs-card good">
+              <small>ÖNERİLEN BİRLİKTE TAŞIMA · ADIM #{rec.Step}</small>
+              <h3>+{ms(rec.Stats.P95Change)} ms P95 artışı</h3>
+              <p>
+                Ortalama artış: <strong>+{ms(rec.Stats.MeanDelta)} ms</strong> ·
+                DC geçişi:{" "}
+                <strong>{rec.CrossDCCalls.toLocaleString("tr-TR")}</strong>{" "}
+                çağrı
+              </p>
+              <div className="badge-row">
+                {(rec.Moved || []).map((id) => (
+                  <code key={id} className="chip">
+                    {short(id)}
+                  </code>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <h3>Adım adım gecikme ve DC geçiş eğrisi</h3>
+          <ColocationChart
+            steps={plan.Steps}
+            recommendedStep={plan.RecommendedStep}
+          />
+
           <SortableTable
             title="Adım adım birlikte taşıma eğrisi"
             columns={stepColumns}
@@ -374,7 +485,7 @@ export default function ColocationAdvisor({
             rowKey={(s) => `step-${s.Step}`}
           />
 
-          <h3>Servis bağlılık (coupling) analizi</h3>
+          <h3>Servis bağlılık (coupling) dengesi</h3>
           <SortableTable
             title="Servis bağlılık analizi"
             columns={candidateColumns}

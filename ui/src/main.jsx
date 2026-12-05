@@ -1,14 +1,13 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ms, request } from "./client";
+import { request } from "./client";
 import { decodeIndex } from "./indexWire";
 import DatasetPanel from "./DatasetPanel";
 import Topology from "./Topology";
-import { Chart } from "./Visuals";
-import Trace from "./Trace";
-import ScenarioEditor from "./ScenarioEditor";
+import SimulationView from "./SimulationView";
 import ColocationAdvisor from "./ColocationAdvisor";
 import SortableTable from "./SortableTable";
+import Trace from "./Trace";
 import "./style.css";
 
 const TABS = ["Veri seti", "Topoloji", "Simülasyon", "Birlikte taşıma"];
@@ -44,7 +43,6 @@ function App() {
     );
 
   const activeDatasetJob = jobs.find((j) => j.ID === id);
-  const resultRules = runs.find((j) => j.ID === run)?.Scenario?.Rules || [];
   const tracked = tracking?.dataset === id ? tracking : null;
   const job = tracked && jobs.find((j) => j.ID === tracked.id);
   const running =
@@ -94,7 +92,6 @@ function App() {
     };
   }, []);
 
-  // SSE live progress stream for active job
   const activeStreamId = useMemo(() => {
     if (tracked && (!job || ["queued", "running"].includes(job.State))) {
       return tracked.id;
@@ -209,7 +206,6 @@ function App() {
       return {
         name,
         eligible,
-        partial: counts["eligible-partial"] || 0,
         excluded,
         total,
         example: index.Examples?.[name] || "",
@@ -269,84 +265,6 @@ function App() {
       },
     ],
     [id, run],
-  );
-
-  const compareRows = useMemo(() => {
-    if (!compare) return [];
-    const aMap = new Map(
-      (compare[0].Endpoints || []).map((x) => [x.Name, x.Stats]),
-    );
-    const bMap = new Map(
-      (compare[1].Endpoints || []).map((x) => [x.Name, x.Stats]),
-    );
-    const names = [...new Set([...aMap.keys(), ...bMap.keys()])].sort();
-    return names.map((name) => {
-      const a = aMap.get(name);
-      const b = bMap.get(name);
-      const aP95 = a?.P95Change ?? 0;
-      const bP95 = b?.P95Change ?? 0;
-      return {
-        name,
-        aP95,
-        bP95,
-        diff: bP95 - aP95,
-        aMean: a?.MeanDelta ?? 0,
-        bMean: b?.MeanDelta ?? 0,
-      };
-    });
-  }, [compare]);
-
-  const compareColumns = useMemo(
-    () => [
-      {
-        key: "name",
-        label: "Endpoint",
-        type: "text",
-        sortValue: (r) => r.name,
-        render: (r) => r.name,
-      },
-      {
-        key: "aP95",
-        label: "Senaryo A ΔP95 (ms)",
-        type: "number",
-        sortValue: (r) => r.aP95,
-        render: (r) => ms(r.aP95),
-      },
-      {
-        key: "bP95",
-        label: "Senaryo B ΔP95 (ms)",
-        type: "number",
-        sortValue: (r) => r.bP95,
-        render: (r) => ms(r.bP95),
-      },
-      {
-        key: "diff",
-        label: "Fark (B − A ms)",
-        type: "number",
-        sortValue: (r) => r.diff,
-        render: (r) => (
-          <strong className={r.diff < 0 ? "gain" : r.diff > 0 ? "loss" : ""}>
-            {r.diff > 0 ? "+" : ""}
-            {ms(r.diff)}
-          </strong>
-        ),
-      },
-      {
-        key: "aMean",
-        label: "A Ort. (ms)",
-        type: "number",
-        sortValue: (r) => r.aMean,
-        render: (r) => ms(r.aMean),
-      },
-      {
-        key: "bMean",
-        label: "B Ort. (ms)",
-        type: "number",
-        sortValue: (r) => r.bMean,
-        render: (r) => ms(r.bMean),
-      },
-    ],
-    [],
   );
 
   const pageHeading =
@@ -526,249 +444,34 @@ function App() {
         {tab === "Simülasyon" && id && !index && !err && (
           <p role="status">Snapshot hedefleri yükleniyor…</p>
         )}
-        {index && (
-          <div hidden={tab !== "Simülasyon"}>
-            <ScenarioEditor
-              key={id}
-              edges={index.Edges}
-              nodes={index.Nodes}
-              busy={busy || !!running}
-              pendingTarget={pendingTarget}
-              onConsumePendingTarget={() => setPendingTarget("")}
-              launch={(scenario) => launchRun(scenario, false)}
-            />
-          </div>
-        )}
         {index && tab === "Simülasyon" && (
-          <>
-            <section>
-              <h2>Simülasyon sonucu</h2>
-              {tracked && (
-                <div role="status" className="run-status">
-                  <strong>{tracked.name}</strong>
-                  {running ? (
-                    <>
-                      <p>
-                        {job?.State === "running"
-                          ? "Kayıtlı istekler inceleniyor. Eşleşen çağrılara ek RTT uygulanıyor ve kritik yollar yeniden hesaplanıyor."
-                          : "Senaryo sırada. Hesaplama tamamlandığında sonuç burada açılacak."}
-                      </p>
-                      {job?.Total > 0 && (
-                        <>
-                          <progress
-                            value={job.Done}
-                            max={job.Total}
-                            aria-label="İncelenen kayıtlar"
-                          />{" "}
-                          {job.Done} / {job.Total} kayıt incelendi
-                        </>
-                      )}
-                    </>
-                  ) : job.State === "complete" ? (
-                    <p>
-                      {report && run === job.ID
-                        ? "Simülasyon tamamlandı. Önceki ve yeni yanıt süreleri aşağıda."
-                        : "Hesaplama tamamlandı. Rapor yükleniyor."}
-                    </p>
-                  ) : (
-                    <p>
-                      {job.State === "canceled"
-                        ? "Simülasyon iptal edildi."
-                        : "Simülasyon tamamlanamadı."}{" "}
-                      {job.Error}
-                    </p>
-                  )}
-                </div>
-              )}
-              {!tracked && !run && (
-                <p>Bir senaryo çalıştırın veya önceki sonuçlardan birini açın.</p>
-              )}
-              <label>
-                Tamamlanan senaryo
-                <select
-                  disabled={!!running}
-                  value={run}
-                  onChange={(e) => {
-                    track(null);
-                    R(e.target.value);
-                  }}
-                >
-                  <option value="">Seçin</option>
-                  {runs.map((j) => (
-                    <option key={j.ID} value={j.ID}>
-                      {j.Scenario.Name} · {j.ID.slice(0, 8)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {report && (
-                <>
-                  <div className="cards">
-                    {[
-                      ["Uygun trace", report.Overall.N],
-                      [
-                        "Ortalama artış",
-                        report.Overall.N
-                          ? ms(report.Overall.MeanDelta) + " ms"
-                          : "—",
-                      ],
-                      [
-                        "P95 değişimi",
-                        report.Overall.N
-                          ? ms(report.Overall.P95Change) + " ms"
-                          : "—",
-                      ],
-                      ["Eşleşen çağrı", report.Matched],
-                    ].map(([l, v]) => (
-                      <article key={l}>
-                        <small>{l}</small>
-                        <strong>{v}</strong>
-                      </article>
-                    ))}
-                  </div>
-                  {report.SlowedTraces != null && report.Overall.N > 0 && (
-                    <p>
-                      Senaryoda {report.Overall.N} isteğin{" "}
-                      {report.SlowedTraces} tanesinin yanıt süresi değişti.
-                    </p>
-                  )}
-                  {report.Overall.N > 0 && (
-                    <p>
-                      İsteklerin %95’i gözlenen veride{" "}
-                      {ms(report.Overall.Baseline.P95)} ms, simülasyonda{" "}
-                      {ms(report.Overall.Simulated.P95)} ms içinde tamamlandı.
-                    </p>
-                  )}
-                  {resultRules.length > 0 &&
-                    resultRules.every(
-                      (rule) => rule.Target && !rule.Source && !rule.Service,
-                    ) && (
-                      <ul aria-label="Hedeflere uygulanan RTT">
-                        {resultRules.map((rule, i) => (
-                          <li key={i}>
-                            {rule.Target} · çağrı başına +{rule.AdditionalRTTMS}{" "}
-                            ms · hesaba giren {report.Hits?.[i] ?? 0} eşleşme
-                            {report.AsyncHits?.[i] > 0 &&
-                              ` · izole async dallarda ${report.AsyncHits[i]} eşleşme`}
-                            {report.ExcludedHits?.[i] > 0 &&
-                              ` · dışlanan isteklerde ${report.ExcludedHits[i]} eşleşme`}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  {report.Overall.N > 0 ? (
-                    <Chart stats={report.Overall} />
-                  ) : (
-                    <p>
-                      Bu senaryoda etkisi hesaplanabilen istek bulunamadı.
-                    </p>
-                  )}
-                  {report.Excluded["uncertain-response-dependency"] > 0 && (
-                    <p>
-                      {report.Excluded["uncertain-response-dependency"]}{" "}
-                      istekte hedeflenen çağrının yanıtla bağı belirsiz. Bu
-                      istekler RTT hesabına alınmadı.
-                    </p>
-                  )}
-                  {report.AsyncTraces > 0 && (
-                    <p>
-                      {report.AsyncTraces} istekte async/arka plan dalları ana
-                      yanıttan izole edilerek simülasyona dahil edildi.
-                    </p>
-                  )}
-                  {report.PartialModels > 0 && (
-                    <p>
-                      {report.PartialModels} istekte gecikme, trace’in
-                      modellenebilen bölümü üzerinden tahmin edildi.
-                    </p>
-                  )}
-                  <p>
-                    {report.Scope?.includes("N/n")
-                      ? "Örnekleme ağırlıklarıyla hesaplandı"
-                      : "Gözlenen istekler eşit ağırlıkla hesaplandı"}{" "}
-                    · Dışlanan kayıt:{" "}
-                    {Object.values(report.Excluded).reduce((a, b) => a + b, 0)}
-                  </p>
-                  {[
-                    ["Endpoint etkisi", report.Endpoints],
-                    ["Giriş servisi etkisi", report.Entries],
-                    ["İç servis etkisi", report.Services],
-                    [
-                      "Toplam ağırlıklı artışa göre girişler",
-                      report.WeightedEndpoints || [],
-                    ],
-                  ].map(([title, rows]) => (
-                    <Rank
-                      key={title}
-                      title={title}
-                      rows={rows}
-                      inspect={showTrace}
-                    />
-                  ))}
-                  <h3>Veritabanı etkisi</h3>
-                  {Object.keys(report.DB || {}).length === 0 ? (
-                    <p className="muted">Veritabanı çağrısı yok.</p>
-                  ) : (
-                    Object.entries(report.DB).map(([k, v]) => (
-                      <p key={k}>
-                        <code>{k}</code> · {v.Matched}/{v.Calls} eşleşme ·{" "}
-                        {v.Critical} kritik işlem
-                      </p>
-                    ))
-                  )}
-                  <div className="compare-box">
-                    <label>
-                      Karşılaştırılacak senaryo (A/B)
-                      <select
-                        defaultValue=""
-                        key={run}
-                        onChange={(e) => {
-                          const other = e.target.value;
-                          if (other)
-                            action(async () =>
-                              B(
-                                await request(
-                                  "compare?a=" + run + "&b=" + other,
-                                ),
-                              ),
-                            );
-                          else B(null);
-                        }}
-                      >
-                        <option value="">Seçin</option>
-                        {runs
-                          .filter((j) => j.ID !== run)
-                          .map((j) => (
-                            <option key={j.ID} value={j.ID}>
-                              {j.Scenario.Name} · {j.ID.slice(0, 8)}
-                            </option>
-                          ))}
-                      </select>
-                    </label>
-                    {compare && (
-                      <>
-                        <p>
-                          Genel P95 değişimi · A{" "}
-                          {ms(compare[0].Overall.P95Change)} ms / B{" "}
-                          {ms(compare[1].Overall.P95Change)} ms
-                        </p>
-                        <SortableTable
-                          title="Senaryo A/B endpoint karşılaştırması"
-                          columns={compareColumns}
-                          rows={compareRows}
-                          initialSortKey="diff"
-                          initialDirection="ascending"
-                          searchPlaceholder="Karşılaştırmada endpoint ara…"
-                          searchValue={(r) => r.name}
-                          rowKey={(r) => r.name}
-                        />
-                      </>
-                    )}
-                  </div>
-                </>
-              )}
-            </section>
-          </>
+          <SimulationView
+            id={id}
+            index={index}
+            runs={runs}
+            run={run}
+            setRun={(val) => {
+              track(null);
+              R(val);
+            }}
+            report={report}
+            tracked={tracked}
+            job={job}
+            running={running}
+            busy={busy}
+            pendingTarget={pendingTarget}
+            onConsumePendingTarget={() => setPendingTarget("")}
+            launchRun={launchRun}
+            compare={compare}
+            onCompare={(other) => {
+              if (other)
+                action(async () =>
+                  B(await request("compare?a=" + run + "&b=" + other)),
+                );
+              else B(null);
+            }}
+            inspect={showTrace}
+          />
         )}
 
         {tab === "Birlikte taşıma" && !id && (
@@ -800,94 +503,6 @@ function App() {
           />
         )}
       </main>
-    </>
-  );
-}
-
-function Rank({ title, rows, inspect }) {
-  const columns = useMemo(
-    () => [
-      {
-        key: "name",
-        label: "İşlem",
-        type: "text",
-        sortValue: (r) => r.Name,
-        render: (r) => r.Name,
-      },
-      {
-        key: "n",
-        label: "N",
-        type: "number",
-        defaultDirection: "descending",
-        sortValue: (r) => r.Stats.N,
-        render: (r) => r.Stats.N,
-      },
-      {
-        key: "p95range",
-        label: "P95 önce → sonra (ms)",
-        type: "number",
-        defaultDirection: "descending",
-        sortValue: (r) => r.Stats.Simulated.P95,
-        render: (r) =>
-          `${ms(r.Stats.Baseline.P95)} → ${ms(r.Stats.Simulated.P95)}`,
-      },
-      {
-        key: "p95change",
-        label: "ΔP95 (ms)",
-        type: "number",
-        defaultDirection: "descending",
-        sortValue: (r) => r.Stats.P95Change,
-        render: (r) => ms(r.Stats.P95Change),
-      },
-      {
-        key: "deltap95",
-        label: "P95(Δ) (ms)",
-        type: "number",
-        defaultDirection: "descending",
-        sortValue: (r) => r.Stats.Delta.P95,
-        render: (r) => ms(r.Stats.Delta.P95),
-      },
-      {
-        key: "weighted",
-        label: "ΣwΔ (ms)",
-        type: "number",
-        defaultDirection: "descending",
-        sortValue: (r) => r.Stats.WeightedTotal,
-        render: (r) => ms(r.Stats.WeightedTotal),
-      },
-      {
-        key: "ci95",
-        label: "%95 GA",
-        render: (r) => r.Stats.CI95?.map(ms).join(" – ") || "—",
-      },
-      {
-        key: "action",
-        label: "",
-        render: ({ Name, Stats: s }) => (
-          <button type="button" onClick={() => inspect(s.Example, Name)}>
-            {s.Delta.P95 === 0 && s.WeightedTotal === 0
-              ? "Örnek isteği aç"
-              : title === "İç servis etkisi"
-                ? "En çok yavaşlayan çağrının isteğini aç"
-                : "En çok yavaşlayan isteği aç"}
-          </button>
-        ),
-      },
-    ],
-    [title, inspect],
-  );
-
-  return (
-    <>
-      <h3>{title}</h3>
-      <SortableTable
-        title={title}
-        columns={columns}
-        rows={rows || []}
-        searchPlaceholder="İşlem filtrele…"
-        searchValue={(r) => r.Name}
-        rowKey={(r) => r.Name}
-      />
     </>
   );
 }

@@ -12,6 +12,7 @@ export default function SortableTable({
   searchValue = (row) => String(row),
   emptyText = "Kayıt bulunamadı.",
   rowKey,
+  toolbarExtra = null,
 }) {
   const [sortKey, setSortKey] = useState(initialSortKey);
   const [direction, setDirection] = useState(initialDirection);
@@ -58,20 +59,27 @@ export default function SortableTable({
 
   return (
     <div className="table-block">
-      {searchPlaceholder && (
+      {(searchPlaceholder || toolbarExtra) && (
         <div className="table-toolbar">
-          <label className="inline-search">
-            <span>Filtrele</span>
-            <input
-              type="search"
-              value={filter}
-              placeholder={searchPlaceholder}
-              onChange={(e) => setFilter(e.target.value)}
-            />
-          </label>
-          <small>
-            {sorted.length} / {rows.length} kayıt
-          </small>
+          {searchPlaceholder ? (
+            <label className="inline-search">
+              <span>Filtrele</span>
+              <input
+                type="search"
+                value={filter}
+                placeholder={searchPlaceholder}
+                onChange={(e) => setFilter(e.target.value)}
+              />
+            </label>
+          ) : (
+            <span />
+          )}
+          <div className="toolbar-right">
+            {toolbarExtra}
+            <small>
+              {sorted.length} / {rows.length} kayıt
+            </small>
+          </div>
         </div>
       )}
       <div className="sr-only" role="status" aria-live="polite">

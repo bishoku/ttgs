@@ -16,8 +16,9 @@ type Distribution struct {
 	P99           *float64
 }
 type Stats struct {
-	N                                               int
+	N, Slowed                                       int
 	EffectiveN, MeanDelta, WeightedTotal, P95Change float64
+	BaselineMean, SimulatedMean                     float64
 	Percent                                         *float64
 	Baseline, Simulated, Delta                      Distribution
 	CI95                                            []float64
@@ -63,6 +64,9 @@ func Summarize(a []Sample, ci bool) Stats {
 		w2 += p.W * p.W
 		b += p.B * p.W
 		d := p.S - p.B
+		if d > 1e-9 {
+			s.Slowed++
+		}
 		s.WeightedTotal += d * p.W
 		if d > most {
 			most = d
@@ -70,7 +74,9 @@ func Summarize(a []Sample, ci bool) Stats {
 		}
 	}
 	s.EffectiveN = w * w / w2
+	s.BaselineMean = b / w
 	s.MeanDelta = s.WeightedTotal / w
+	s.SimulatedMean = (b + s.WeightedTotal) / w
 	if b > 0 {
 		x := 100 * s.WeightedTotal / b
 		s.Percent = &x

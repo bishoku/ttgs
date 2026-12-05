@@ -20,7 +20,8 @@ export default function Topology({
     [neighbors, setNeighbors] = useState(null),
     [cut, setCut] = useState(0),
     [nodeSearch, setNodeSearch] = useState(""),
-    [kindFilter, setKindFilter] = useState("all");
+    [kindFilter, setKindFilter] = useState("all"),
+    [dirFilter, setDirFilter] = useState("all");
   const [latency, L] = useState(0),
     [impact, M] = useState(0);
 
@@ -43,13 +44,38 @@ export default function Topology({
 
   const catalog = useMemo(() => {
     const nodes = new Set();
+    let dbCount = 0;
+    let totalCalls = 0;
+    const degreeCalls = new Map();
     for (const edge of edges) {
       nodes.add(edge.Source);
       nodes.add(edge.Target);
+      totalCalls += edge.Count;
+      degreeCalls.set(edge.Source, (degreeCalls.get(edge.Source) || 0) + edge.Count);
+      degreeCalls.set(edge.Target, (degreeCalls.get(edge.Target) || 0) + edge.Count);
     }
     const names = [...nodes].sort();
+    for (const n of names) {
+      if (n.startsWith("db/")) dbCount++;
+    }
     const byNode = new Map(names.map((name) => [name, cluster(name)]));
-    return { names, byNode, groups: [...new Set(byNode.values())].sort() };
+    const hubs = [...names]
+      .sort((a, b) => {
+        const ad = a.startsWith("db/") ? 0 : 1;
+        const bd = b.startsWith("db/") ? 0 : 1;
+        if (ad !== bd) return ad - bd;
+        return (degreeCalls.get(b) || 0) - (degreeCalls.get(a) || 0);
+      })
+      .slice(0, 8);
+    return {
+      names,
+      byNode,
+      groups: [...new Set(byNode.values())].sort(),
+      dbCount,
+      svcCount: names.length - dbCount,
+      totalCalls,
+      hubs,
+    };
   }, [edges]);
 
   const services = useMemo(() => {
@@ -66,6 +92,7 @@ export default function Topology({
   useEffect(() => {
     let alive = true;
     setNeighbors(null);
+    setDirFilter("all");
     if (focus)
       request("jobs/" + id + "/neighbors?service=" + encodeURIComponent(focus))
         .then((x) => alive && setNeighbors(x))
@@ -87,10 +114,54 @@ export default function Topology({
     [group, edges, cut, latency, impact, costs, catalog],
   );
 
-  const visible = (neighbors?.edges || []).filter(visibleEdge);
+  const visible = useMemo(() => {
+    const base = (neighbors?.edges || []).filter(visibleEdge);
+    if (dirFilter === "inbound") return base.filter((e) => e.Target === focus);
+    if (dirFilter === "outbound") return base.filter((e) => e.Source === focus);
+    return base;
+  }, [neighbors, dirFilter, focus, cut, latency, impact, costs]);
 
-  const neighborColumns = useMemo(
-    () => [
+  const focusSummary = useMemo(() => {
+    const list = neighbors?.edges || [];
+    let inCalls = 0,
+      outCalls = 0,
+      inDur = 0,
+      outDur = 0,
+      maxCalls = 1;
+    for (const e of list) {
+      maxCalls = Math.max(maxCalls, e.Count);
+      if (e.Target === focus) {
+        inCalls += e.Count;
+        inDur += e.DurationNS;
+      }
+      if (e.Source === focus) {
+        outCalls += e.Count;
+        outDur += e.DurationNS;
+      }
+    }
+    return {
+      inCalls,
+      outCalls,
+      inAvg: inCalls ? inDur / inCalls / 1e6 : 0,
+      outAvg: outCalls ? outDur / outCalls / 1e6 : 0,
+      maxCalls,
+    };
+  }, [neighbors, focus]);
+
+  const neighborColumns = useMemo(() => {
+    const cols = [
+      {
+        key: "dir",
+        label: "Yön",
+        type: "text",
+        sortValue: (e) => (e.Target === focus ? "Gelen" : "Giden"),
+        render: (e) =>
+          e.Target === focus ? (
+            <span className="badge status-beneficial">← Gelen</span>
+          ) : (
+            <span className="badge status-neutral">→ Giden</span>
+          ),
+      },
       {
         key: "edge",
         label: "Çağıran → Hedef",
@@ -115,7 +186,19 @@ export default function Topology({
         type: "number",
         defaultDirection: "descending",
         sortValue: (e) => e.Count,
-        render: (e) => e.Count.toLocaleString("tr-TR"),
+        render: (e) => (
+          <div className="impact-bar-wrap">
+            <div className="impact-bar-track">
+              <span
+                className="impact-bar-base"
+                style={{
+                  width: `${Math.max(3, (e.Count * 100) / focusSummary.maxCalls)}%`,
+                }}
+              />
+            </div>
+            <small>{e.Count.toLocaleString("tr-TR")}</small>
+          </div>
+        ),
       },
       {
         key: "avg",
@@ -125,6 +208,28 @@ export default function Topology({
         sortValue: (e) => (e.Count ? e.DurationNS / e.Count / 1e6 : 0),
         render: (e) => ms(e.Count ? e.DurationNS / e.Count / 1e6 : 0),
       },
+    ];
+    if (costs.size > 0) {
+      cols.push({
+        key: "rtt",
+        label: "Senaryo RTT",
+        type: "number",
+        defaultDirection: "descending",
+        sortValue: (e) => costs.get(JSON.stringify([e.Source, e.Target])) || 0,
+        render: (e) => {
+          const rtt = costs.get(JSON.stringify([e.Source, e.Target])) || 0;
+          return rtt ? (
+            <strong className={rtt > 0 ? "delta-pos" : "delta-neg"}>
+              {rtt > 0 ? "+" : ""}
+              {ms(rtt)} ms
+            </strong>
+          ) : (
+            "—"
+          );
+        },
+      });
+    }
+    cols.push(
       {
         key: "errors",
         label: "Hata",
@@ -141,13 +246,36 @@ export default function Topology({
         sortValue: (e) => e.Traces,
         render: (e) => e.Traces.toLocaleString("tr-TR"),
       },
-    ],
-    [],
-  );
+    );
+    return cols;
+  }, [focus, focusSummary.maxCalls, costs]);
 
   return (
     <section>
-      <h2>Bağımlılık topolojisi</h2>
+      <div className="section-head">
+        <div>
+          <h2>Bağımlılık topolojisi</h2>
+          <p className="muted">
+            Çağrı yoğunluğu ve senaryo RTT etkisini harita üzerinde inceleyin;
+            bir düğüme tıklayarak gelen/giden bağımlılıkları açın.
+          </p>
+        </div>
+        <div className="topo-kpis">
+          <span>
+            <strong>{catalog.svcCount}</strong> servis
+          </span>
+          <span>
+            <strong>{catalog.dbCount}</strong> veritabanı
+          </span>
+          <span>
+            <strong>{edges.length.toLocaleString("tr-TR")}</strong> kenar
+          </span>
+          <span>
+            <strong>{catalog.totalCalls.toLocaleString("tr-TR")}</strong> çağrı
+          </span>
+        </div>
+      </div>
+
       <div className="controls">
         <label>
           Küme
@@ -223,14 +351,47 @@ export default function Topology({
           />
         </label>
       </div>
+
       <Network
         edges={overview}
-        id={id + "/" + group + "/" + cut}
+        id={id + "/" + group + "/" + cut + "/" + costs.size}
         onSelect={setFocus}
+        impacts={impacts}
       />
-      <p>
-        {overview.length} yönlü kenar · {edges.length - overview.length} gizli
-      </p>
+
+      <div className="topo-footer">
+        <p>
+          {overview.length} yönlü kenar · {edges.length - overview.length} gizli
+        </p>
+        <div className="dag-legend">
+          <span className="legend-item">
+            <i className="swatch topo-svc" /> Mikroservis
+          </span>
+          <span className="legend-item">
+            <i className="swatch topo-db" /> Veritabanı
+          </span>
+          {costs.size > 0 && (
+            <span className="legend-item">
+              <i className="swatch topo-hot" /> Senaryo ek RTT bağlantısı
+            </span>
+          )}
+        </div>
+      </div>
+
+      {!focus && catalog.hubs.length > 0 && (
+        <div className="hub-bar">
+          <small>Hızlı odaklan (yoğun DB ve merkez servisler):</small>
+          <div className="badge-row">
+            {catalog.hubs.map((h) => (
+              <button key={h} type="button" onClick={() => setFocus(h)}>
+                {h.startsWith("db/") && <span className="badge db">DB</span>}{" "}
+                {short(h)}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {focus && neighbors ? (
         <div className="focus-panel">
           <div className="focus-header">
@@ -258,6 +419,20 @@ export default function Topology({
               )}
             </div>
           </div>
+
+          <div className="cards">
+            <article>
+              <small>← Gelen çağrılar</small>
+              <strong>{focusSummary.inCalls.toLocaleString("tr-TR")}</strong>
+              <small>Ort. {ms(focusSummary.inAvg)} ms</small>
+            </article>
+            <article>
+              <small>→ Giden çağrılar</small>
+              <strong>{focusSummary.outCalls.toLocaleString("tr-TR")}</strong>
+              <small>Ort. {ms(focusSummary.outAvg)} ms</small>
+            </article>
+          </div>
+
           {Object.keys(examples?.[focus] || {}).length > 0 && (
             <p className="entry-chips">
               Bağlı girişler ·{" "}
@@ -280,6 +455,24 @@ export default function Topology({
             initialSortKey="count"
             initialDirection="descending"
             rowKey={(e) => `${e.Source}\0${e.Target}\0${e.Type}`}
+            toolbarExtra={
+              <div className="segmented" role="group" aria-label="Yön filtresi">
+                {[
+                  ["all", "Tümü"],
+                  ["inbound", "← Gelen"],
+                  ["outbound", "→ Giden"],
+                ].map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    aria-pressed={dirFilter === k}
+                    onClick={() => setDirFilter(k)}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            }
           />
         </div>
       ) : (
