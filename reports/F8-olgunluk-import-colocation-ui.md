@@ -41,8 +41,9 @@
   - Topoloji ekranına servis/DB/kenar/çağrı özet şeridi, hızlı odak rozetleri, senaryo etkili WebGL kenar/düğüm renklendirmesi (`impacts`), gelen/giden özet kartları ve yön filtresi (`Tümü` / `← Gelen` / `→ Giden`) eklendi (`scripts/browser-benchmark.mjs` seçicileri korunarak).
 - **Birlikte Taşıma, Kural Editörü ve Trace İnceleme ([ColocationAdvisor.jsx](file:///Users/barishoku/devel/ttgs/ui/src/ColocationAdvisor.jsx), [ScenarioEditor.jsx](file:///Users/barishoku/devel/ttgs/ui/src/ScenarioEditor.jsx), [Trace.jsx](file:///Users/barishoku/devel/ttgs/ui/src/Trace.jsx), [dagModel.js](file:///Users/barishoku/devel/ttgs/ui/src/dagModel.js), [Visuals.jsx](file:///Users/barishoku/devel/ttgs/ui/src/Visuals.jsx), [visualizations.js](file:///Users/barishoku/devel/ttgs/ui/visuals/visualizations.js)):** 2 bölmeli hedef kurulumu + çıkarılabilir hedef rozetleri, ana hedef yalnız mikroservis olduğunda DB birlikte taşıma kilidini akıllı varsayılanla açma, darboğaz kilidi açma uyarısı, sıfır kazançta nötr durum kartı, Adım #0 vs Önerilen Paket + en kötü uç P95 kartı, `ColocationChart` adım eğrisi (genel + en kötü uç ΔP95) ve coupling denge çubuğu; kural editöründe mikroservis hedefi için giden DB/RPC uyarısı ve `Servis Taşıma` dönüştürücüsü; `showModal()` + `closedby="any"` (+ Safari pointer fallback); mantıksal Execution DAG akış kartları, kritik yol süre kırılımı çubuğu ve hiyerarşik Waterfall üzerinde saat kayması (`Erken`/`Geç`/`Taşma` rozetleri + `Ham Kayıtlı Saatler` / `Hizalanmış Model Saatleri` geçişi).
 
-### E. Zenginleştirilmiş Mock Trace Veri Seti (24 Senaryo)
-- `internal/fixture/fixture.go` ve `testdata/pilot-traces.ndjson.gz` ilk 12 pilot şekli korunarak 24 senaryoya genişletildi: `skew-early-server`, `skew-late-server`, `skew-server-flush`, `skew-multihop-chain`, `jitter-local-overlap`, `unannotated-parallel`, `async-kafka-consumer`, `async-overrun-root`, `async-overrun-nested`, `async-detached-root`, `recovered-gateway-root` ve `partial-severe-skew`.
+### E. Gerçekçi Çok Servisli ve Çok Veritabanlı Mock Trace Veri Seti (24 Senaryo)
+- `internal/fixture/fixture.go` ve `testdata/pilot-traces.ndjson.gz` ilk 12 pilot şekli (`serial-db`..`missing`) korunarak 10 servis / 8 veritabanlı gerçekçi e-ticaret mimarisine göre 24 senaryoya yeniden kurgulandı (`orders/checkout`, `payments/capture`, `orders/batch-confirm`, `orders/fraud-review`, `catalog/product-detail`, `cart/price-and-stock`, `orders/submit-async`, `payments/refund`, `orders/reprice`, `shipping/dispatch`, `orders/partner-webhook`, `identity/session-verify`).
+- **Mimari kurallar:** `test/shop/gateway` yalnızca kendi `gateway-db` veritabanına erişir ve iş veritabanlarına doğrudan bağlanmaz; `orders-main` yalnız `orders`, `identity-db` yalnız `identity`, `shipping-db` yalnız `shipping`, `audit-db` yalnız `audit`, `catalog-cache` yalnız `catalog` tarafından kullanılır. Paylaşımlı `inventory-db` (`catalog` + `stock`) ve `ledger-db` (`payment` + `ledger` + `risk`) alanları yanında `audit` servisi çoklu çağırana hizmet verir; servis→servis ve servis→DB ilişkilerinde istek başına `n >= 2` çağrılar yer alır (`TestMockTopologyRealismAndSharedDBColocation`).
 
 ---
 
@@ -51,25 +52,26 @@
 ### Çalıştırılan Komutlar ve Koşullar
 - Ortam: Yerel macOS çalışma alanı (`/Users/barishoku/devel/ttgs`), Go test runner (HTTP handler + bellek/geçici dizin transport ile; canlı container/tarayıcı/kurumsal Tempo veya PostgreSQL/DuckDB yayını bu adımda çalıştırılmadı).
 - `go test -race -count=1 ./...`: **GEÇTİ**
-  - `ttgs/cmd/ttgs`: `1.366s`
-  - `ttgs/internal/api`: `37.680s`
-  - `ttgs/internal/engine`: `2.141s`
-  - `ttgs/internal/tempo`: `2.273s`
+  - `ttgs/cmd/ttgs`: `1.246s`
+  - `ttgs/internal/api`: `37.876s`
+  - `ttgs/internal/engine`: `1.738s`
+  - `ttgs/internal/tempo`: `2.232s`
 - `go vet ./...`: **GEÇTİ**
-- `(cd ui && npm run build)`: **GEÇTİ** (`vite v7.3.6`, 34 modül, `382ms`; çıktı: `dist/index.html`, `dist/assets/index-C9cMNwXT.css`, `dist/assets/index-KOqFEwmU.js`)
-- `(cd ui/visuals && npm run build)`: **GEÇTİ** (`esbuild`, `135ms`; çıktı: `../dist/visualizations.js` `671.3kb`, `../dist/assets/elk.bundled-MMSBKPOA.js` `1.4mb`, `../dist/assets/chunk-LO2VGA6C.js` `861b`)
-- `python3 -m py_compile deploy/export.py deploy/admin.py scripts/smoke.py scripts/check_mock_paths.py scripts/seed_tempo.py`: **GEÇTİ** (önceki doğrulama)
-- `docker compose config -q`: **GEÇTİ** (önceki doğrulama)
+- `(cd ui && npm run build)`: **GEÇTİ** (`vite v7.3.6`, 34 modül, `390ms`; çıktı: `dist/index.html`, `dist/assets/index-C9cMNwXT.css`, `dist/assets/index-KOqFEwmU.js`)
+- `(cd ui/visuals && npm run build)`: **GEÇTİ** (`esbuild`, `132ms`; çıktı: `../dist/visualizations.js` `671.3kb`, `../dist/assets/elk.bundled-MMSBKPOA.js` `1.4mb`, `../dist/assets/chunk-LO2VGA6C.js` `861b`)
+- `python3 -m py_compile deploy/export.py deploy/admin.py scripts/smoke.py scripts/check_mock_paths.py scripts/seed_tempo.py`: **GEÇTİ**
+- `docker compose config -q`: **GEÇTİ**
+- `go run ./scripts/quality.go`: **GEÇTİ** (24 endpointte `negative=0`, `unknownDB=0`)
 
 ### Gözlenen Sayısal Sonuçlar (HTTP Handler & Engine Birim Testleri)
 | Kontrol | Koşul | Gözlenen Sonuç |
 |---|---|---|
 | Pilot Tempo uyumluluğu (`TestPilotWorkflow`) | İlk 12 mock trace, `orders-main` +3 ms | 11 uygun, 1 orphan; P95 artışı: `/serial-db` `120 ms`, `/barriers` `24 ms`, `/parallel-db` `3 ms`, `/control` `0 ms` |
-| Toplu Import eşdeğerliği (`TestBulkImportMatchesPilotWorkflow`) | 24 şekilli `testdata/pilot-traces.ndjson.gz` multipart upload, +3 ms | 24 trace alındı, 23 uygun, 1 orphan; `/serial-db` `120 ms`, `/barriers` `24 ms`, `/parallel-db` `3 ms`, `/skew-early-server` `9 ms`, `/skew-server-flush` `6 ms`, `/async-kafka-consumer` `9 ms`, `/recovered-gateway-root` `3 ms`, `/control` `0 ms` |
-| Kritik yol değişimi (`TestGoldenRTT` / `unannotated-parallel`) | `ttgs.join` olmadan 3 paralel dal; `orders-main` +3 ms vs +5 ms | +3 ms'de `0 ms` (15 ms slack tükendi); +5 ms'de `+10 ms` (kritik yol `stock`'a geçti) |
+| Toplu Import eşdeğerliği (`TestBulkImportMatchesPilotWorkflow`) | 24 şekilli `testdata/pilot-traces.ndjson.gz` multipart upload, `orders-main` +3 ms | 24 trace alındı, 23 uygun, 1 orphan; `/serial-db` `120 ms`, `/barriers` `24 ms`, `/parallel-db` `3 ms`, `/orders/checkout` `9 ms`, `/orders/batch-confirm` `6 ms`, `/orders/submit-async` `9 ms`, `/orders/partner-webhook` `9 ms`, `/control` `0 ms` |
+| Kritik yol değişimi (`TestGoldenRTT` / `cart/price-and-stock`) | `ttgs.join` olmadan 3 paralel dal; `inventory-db` +3 ms vs +5 ms | +3 ms'de `0 ms` (15 ms slack tükendi); +5 ms'de `+10 ms` (kritik yol `stock`'a geçti) |
 | Parçalı OTel Collector & SQL temizliği (`TestImportFragmentedOTelNDJSONAndSQLRedaction`) | Aynı `traceId` farklı satırlarda + `db.statement`/`http.url` | 2 batch tek trace'de birleşti; hassas ifadeler sıfır sızıntı ile temizlendi |
 | Birlikte Taşıma Danışmanı (`TestColocationAPIAndFullRunExecution`) | `orders-main` DC2'ye, +3 ms RTT, `PinEntries=true`, `PinOtherDBs=true` | Adım 0 (yalnız DB): `P95Change = 120 ms`; Önerilen adım (`orders-main` + `test/shop/orders`): `P95Change = 3 ms` (>%80 kazanç); tam `POST /api/runs` doğrulaması `P95Change = 3 ms` |
-| Servis→DB kural & `orders` Birlikte Taşıma (`TestServiceRuleIncludesOutboundDBAndPrecedence`, `TestRecommendColocationOrdersServiceAndUnknownExclusion`) | 24 mock trace, `orders` mikroservisi `Service(both)` +3 ms ve DC2 yerleşimi | `Service(both)` kuralı `+123 ms` (`gateway->orders` +3 ms ve 40x `orders->orders-main` +120 ms); `orders` DC2 + `PinOtherDBs=false` ile `orders-main` önerilip en kötü uç P95 `+123 ms -> +6 ms` (`-%82,19` azalma); `PinOtherDBs=true` iken `"unknown"` önerilmez (`RecommendedStep=0`), `orders-main` kilidi `-%80,82` darboğaz uyarısıyla raporlanır |
+| Servis→DB kural, `orders` ve Paylaşımlı DB Birlikte Taşıma (`TestServiceRuleIncludesOutboundDBAndPrecedence`, `TestRecommendColocationOrdersServiceAndUnknownExclusion`, `TestMockTopologyRealismAndSharedDBColocation`) | 24 gerçekçi mock trace, `orders` `Service(both)` +3 ms, `orders` / `inventory-db` / `ledger-db` DC2 yerleşimleri | `Service(both)` `+123 ms` (`gateway->orders` +3 ms + 40x `orders->orders-main` +120 ms); `orders` DC2 (`PinOtherDBs=false`) ile `orders-main` önerilip genel P95 `+12 ms`, en kötü uç `/orders/checkout` `+18 ms` (`-%71,74` azalma); `PinOtherDBs=true` ile `"unknown"` hariç tutulup `RecommendedStep=0` ve `orders-main` kilidi `-%71,74` darboğazıyla raporlanır; `inventory-db` -> `stock` (`-%21,43`), `ledger-db` -> `ledger + payment` (`-%33,33`) birlikte önerilir |
 | Negatif RTT delta (`TestNetworkNegativeDeltaAndPartialPlacement`) | `orders` geri `dc1`'e taşınır (-3 ms) | `180 ms -> 57 ms` |
 | Async Consumer + Flush Taşması (`TestTTGS6AsyncConsumerAndSkewedFlushRecovery`) | `orders` sunucu +4 ms flush, `PRODUCER -> CONSUMER` aynı `orders-main` DB | Ön-plan `120 ms -> 126 ms` (`Hits=2`, `AsyncHits=1`); `StrictAsync=true` ile `uncertain-response-dependency` |
 

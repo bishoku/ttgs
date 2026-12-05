@@ -394,14 +394,14 @@ func TestBulkImportMatchesPilotWorkflow(t *testing.T) {
 		t.Fatalf("unexpected imported report: %+v %+v async=%d", rep.Overall, rep.Excluded, rep.AsyncTraces)
 	}
 	expected := map[string]float64{
-		"test/shop/gateway · /serial-db":          120,
-		"test/shop/gateway · /barriers":           24,
-		"test/shop/gateway · /parallel-db":        3,
-		"test/shop/gateway · /control":            0,
-		"test/shop/gateway · /skew-early-server":  9,
-		"test/shop/gateway · /skew-server-flush":  6,
-		"test/shop/gateway · /async-kafka-consumer": 9,
-		"test/shop/orders · /recovered-gateway-root": 3,
+		"test/shop/gateway · /serial-db":               120,
+		"test/shop/gateway · /barriers":                24,
+		"test/shop/gateway · /parallel-db":             3,
+		"test/shop/gateway · /control":                 0,
+		"test/shop/gateway · /orders/checkout":         9,
+		"test/shop/gateway · /orders/batch-confirm":    6,
+		"test/shop/gateway · /orders/submit-async":     9,
+		"test/shop/orders · /orders/partner-webhook":   9,
 	}
 	for _, v := range rep.Endpoints {
 		if want, ok := expected[v.Name]; ok {

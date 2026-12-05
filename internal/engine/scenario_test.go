@@ -18,18 +18,19 @@ func TestGoldenRTT(t *testing.T) {
 		{10, "rpc", "", 5, 0}, {0, "db", "", 0, 0},
 		// New ttgs-6 realistic clock-skew, unannotated parallel, async isolation, and recovered root shapes:
 		{12, "db", "db/test/shop//orders-main", 3, 9},
-		{13, "db", "db/test/shop/pg-ledger/ledger-db", 3, 6},
+		{13, "db", "db/test/shop/pg-finance/ledger-db", 3, 21},
 		{14, "db", "db/test/shop//orders-main", 3, 6},
-		{15, "db", "db/test/shop//orders-main", 3, 3},
-		{16, "db", "db/test/shop//orders-main", 3, 3},
-		{17, "db", "db/test/shop//orders-main", 3, 0},
-		{17, "db", "db/test/shop//orders-main", 5, 10},
+		{15, "db", "db/test/shop//orders-main", 3, 9},
+		{16, "db", "db/test/shop/pg-inventory/inventory-db", 3, 9},
+		{17, "db", "db/test/shop/pg-inventory/inventory-db", 3, 0},
+		{17, "db", "db/test/shop/pg-inventory/inventory-db", 5, 10},
 		{18, "db", "db/test/shop//orders-main", 3, 9},
-		{19, "db", "db/test/shop/pg-ledger/ledger-db", 3, 3},
+		{19, "db", "db/test/shop/pg-finance/ledger-db", 3, 12},
 		{20, "db", "db/test/shop//orders-main", 3, 6},
 		{21, "db", "db/test/shop//orders-main", 3, 3},
-		{22, "db", "db/test/shop//orders-main", 3, 3},
-		{23, "db", "db/test/shop//orders-main", 3, 3},
+		{22, "db", "db/test/shop//orders-main", 3, 9},
+		{23, "db", "db/test/shop/pg-gateway/gateway-db", 3, 6},
+		{23, "db", "db/test/shop/pg-identity/identity-db", 3, 9},
 	}
 	for _, c := range cases {
 		r := Normalize(fixture.Make(c.i))
