@@ -313,20 +313,75 @@ function App() {
     [id, run],
   );
 
-  const pageHeading =
+  const pageMeta =
     tab === "Veri seti"
-      ? "Trace veri setleri"
+      ? {
+          kicker: "ADIM 1 · VERİ HAZIRLIĞI VE KALİTE",
+          title: "Trace Veri Setleri ve Uygunluk Analizi",
+          subtitle:
+            "Tempo’dan veya JSON dosyalarından trace snapshot’ı oluşturun, nedensellik kurtarma ve dışlama nedenlerini inceleyin.",
+        }
       : tab === "Topoloji"
-        ? "Servis bağımlılıkları"
+        ? {
+            kicker: "ADIM 2 · BAĞIMLILIK HARİTASI",
+            title: "Servis ve Veritabanı Bağımlılık Haritası",
+            subtitle:
+              "Yönlü çağrı grafiğinde düğüm trafiğini inceleyin, tek tıkla RTT senaryosuna veya birlikte taşıma analizine geçin.",
+          }
         : tab === "Simülasyon"
-          ? "Gecikme simülasyonu"
-          : "Birlikte taşıma optimizasyonu";
+          ? {
+              kicker: "ADIM 3 · RTT ETKİ SİMÜLASYONU",
+              title: "Uçtan Uca Gecikme ve Kritik Yol Simülasyonu",
+              subtitle:
+                "Servis veya veritabanı taşınmasının P95, ortalama gecikme ve kritik yol üzerindeki etkisini trace bazında ölçün.",
+            }
+          : {
+              kicker: "ADIM 4 · TAŞIMA OPTİMİZASYONU",
+              title: "Birlikte Taşıma (Co-Location) Öneri Motoru",
+              subtitle:
+                "DC geçiş çağrılarını ve en kötü uç ΔP95 artışını en aza indiren optimum servis + veritabanı paketini belirleyin.",
+            };
+
+  const datasetOutdated = Boolean(
+    activeDatasetJob && cfg?.engine && activeDatasetJob.Engine !== cfg.engine,
+  );
+
+  const workflowNext = useMemo(() => {
+    if (!id) return null;
+    if (tab === "Veri seti") {
+      return { label: "Bağımlılık haritasını aç →", target: "Topoloji" };
+    }
+    if (tab === "Topoloji") {
+      return { label: "Gecikme simülasyonu kur →", target: "Simülasyon" };
+    }
+    if (tab === "Simülasyon") {
+      return { label: "Birlikte taşıma analiz et →", target: "Birlikte taşıma" };
+    }
+    return null;
+  }, [id, tab]);
 
   return (
     <>
       <nav>
-        <strong>TTGS</strong>
-        <span>Trace analizi</span>
+        <div className="brand-mark">
+          <span className="brand-glyph" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <circle cx="5" cy="12" r="3" fill="#ffffff" />
+              <circle cx="19" cy="6" r="3" fill="#99f6e4" />
+              <circle cx="19" cy="18" r="3" fill="#fde68a" />
+              <path
+                d="M8 11L16 7M8 13L16 17"
+                stroke="#ffffff"
+                strokeWidth="2"
+                strokeLinecap="round"
+              />
+            </svg>
+          </span>
+          <div>
+            <strong>TTGS</strong>{" "}
+            <span className="brand-sub">Gecikme &amp; Kritik Yol Stüdyosu</span>
+          </div>
+        </div>
         <div className="tab-strip" role="tablist" aria-label="Çalışma alanları">
           {TABS.map((n) => (
             <button
@@ -341,24 +396,116 @@ function App() {
             </button>
           ))}
         </div>
+        <div className="nav-meta">
+          {cfg.engine && (
+            <span className="nav-pill engine" title="Aktif analiz motoru">
+              {cfg.engine}
+            </span>
+          )}
+          <span className="nav-pill">{cfg.tenant || "Tek tenant"}</span>
+        </div>
       </nav>
-      <main>
-        <header>
-          <div>
-            <small>ÇALIŞMA ALANI</small>
-            <h1>{pageHeading}</h1>
+
+      <div className="workflow-rail" aria-label="Analiz akışı">
+        <div className="workflow-rail-inner">
+          <div className="workflow-steps">
+            {[
+              {
+                num: 1,
+                key: "Veri seti",
+                label: "Veri seti",
+                done: ds.length > 0,
+                meta: activeDatasetJob ? `${activeDatasetJob.Done} trace` : "Başla",
+              },
+              {
+                num: 2,
+                key: "Topoloji",
+                label: "Bağımlılık haritası",
+                done: Boolean(index?.Nodes?.length),
+                meta: index?.Nodes?.length ? `${index.Nodes.length} düğüm` : "",
+              },
+              {
+                num: 3,
+                key: "Simülasyon",
+                label: "Simülasyon",
+                done: runs.length > 0,
+                meta: runs.length ? `${runs.length} koşu` : "",
+              },
+              {
+                num: 4,
+                key: "Birlikte taşıma",
+                label: "Birlikte taşıma",
+                done: false,
+                meta: "",
+              },
+            ].map((step, idx) => (
+              <React.Fragment key={step.key}>
+                {idx > 0 && <span className="wf-sep" aria-hidden="true">›</span>}
+                <button
+                  type="button"
+                  className={`wf-step ${tab === step.key ? "active-step" : ""} ${step.done ? "done-step" : ""}`}
+                  onClick={() => S(step.key)}
+                >
+                  <span className="wf-num">{step.done && tab !== step.key ? "✓" : step.num}</span>
+                  <span>{step.label}</span>
+                  {step.meta && <span className="wf-meta">{step.meta}</span>}
+                </button>
+              </React.Fragment>
+            ))}
           </div>
-          <code>{cfg.tenant || "Tek tenant"}</code>
+          {workflowNext && (
+            <div className="workflow-cta">
+              <button
+                type="button"
+                className="primary-outline"
+                onClick={() => S(workflowNext.target)}
+              >
+                {workflowNext.label}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <main>
+        <header className="page-head">
+          <div>
+            <span className="page-kicker">{pageMeta.kicker}</span>
+            <h1>{pageMeta.title}</h1>
+            <p className="page-subtitle">{pageMeta.subtitle}</p>
+          </div>
         </header>
         {err && (
           <aside role="alert">
-            {err}{" "}
+            <span>{err}</span>
             <button type="button" onClick={() => E("")}>
               Kapat
             </button>
           </aside>
         )}
-        {info && tab === "Veri seti" && <p role="status">{info}</p>}
+        {info && tab === "Veri seti" && (
+          <div className="run-status" role="status">
+            {info}
+          </div>
+        )}
+        {datasetOutdated && (
+          <div className="upgrade-banner" role="status">
+            <span>
+              <strong>Güncel motor hazır ({cfg.engine}):</strong> Aktif snapshot{" "}
+              <code>{activeDatasetJob.ID.slice(0, 8)}</code> daha eski{" "}
+              <code>{activeDatasetJob.Engine}</code> motoruyla derlenmiş. Ham
+              trace’leri tekrar çekmeden güncel motorla yeniden oluşturabilirsiniz.
+            </span>
+            <button
+              type="button"
+              className="primary-sm"
+              disabled={busy}
+              onClick={() => rebuildDataset(activeDatasetJob)}
+            >
+              {cfg.engine} ile yeniden oluştur
+            </button>
+          </div>
+        )}
 
         {tab === "Veri seti" && (
           <DatasetPanel

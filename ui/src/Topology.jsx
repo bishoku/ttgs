@@ -263,16 +263,18 @@ export default function Topology({
           </p>
         </div>
         <div className="topo-kpis">
-          <span>
+          <span className="topo-kpi-pill">
+            <i className="swatch topo-svc" />
             <strong>{catalog.svcCount}</strong> servis
           </span>
-          <span>
+          <span className="topo-kpi-pill">
+            <i className="swatch topo-db" />
             <strong>{catalog.dbCount}</strong> veritabanı
           </span>
-          <span>
+          <span className="topo-kpi-pill">
             <strong>{edges.length.toLocaleString("tr-TR")}</strong> kenar
           </span>
-          <span>
+          <span className="topo-kpi-pill">
             <strong>{catalog.totalCalls.toLocaleString("tr-TR")}</strong> çağrı
           </span>
         </div>
@@ -354,12 +356,28 @@ export default function Topology({
         </label>
       </div>
 
-      <Network
-        edges={overview}
-        id={id + "/" + group + "/" + cut + "/" + costs.size}
-        onSelect={setFocus}
-        impacts={impacts}
-      />
+      <div className="topo-stage">
+        <div className="topo-hud" aria-hidden="true">
+          <span className="legend-item">
+            <i className="swatch topo-svc" /> Mikroservis
+          </span>
+          <span className="legend-item">
+            <i className="swatch topo-db" /> Veritabanı
+          </span>
+          {costs.size > 0 && (
+            <span className="legend-item">
+              <i className="swatch topo-hot" /> RTT Etkili
+            </span>
+          )}
+          <span style={{ color: "#64748b" }}>· Düğüme tıklayın</span>
+        </div>
+        <Network
+          edges={overview}
+          id={id + "/" + group + "/" + cut + "/" + costs.size}
+          onSelect={setFocus}
+          impacts={impacts}
+        />
+      </div>
 
       <div className="topo-footer">
         <p>

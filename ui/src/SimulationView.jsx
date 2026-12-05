@@ -4,6 +4,7 @@ import { Chart, EndpointImpactChart } from "./Visuals";
 import ScenarioEditor from "./ScenarioEditor";
 import SortableTable from "./SortableTable";
 import { NodeChip, NodeIdentity, NodeKindBadge } from "./NodeTag";
+import TraceHealth from "./TraceHealth";
 
 function severityInfo(stats) {
   const dp95 = stats.P95Change || 0;
@@ -738,6 +739,19 @@ export default function SimulationView({
               <p>Bu senaryoda etkisi hesaplanabilen istek bulunamadı.</p>
             )}
           </section>
+
+          {(Object.keys(report.Excluded || {}).length > 0 ||
+            report.PartialModels > 0) && (
+            <section>
+              <TraceHealth
+                title="Bu simülasyonda trace kapsamı ve dışlama nedenleri"
+                eligible={Math.max(0, overall.N - (report.PartialModels || 0))}
+                partial={report.PartialModels || 0}
+                excludedMap={report.Excluded || {}}
+                compact
+              />
+            </section>
+          )}
 
           <section>
             <div className="section-head">

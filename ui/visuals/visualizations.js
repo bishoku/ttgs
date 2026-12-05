@@ -38,10 +38,14 @@ export function topology(el, edges, key, select, impacts = []) {
     }
   }
   const unique = new Set();
+  const degree = new Map();
   for (const edge of edges) {
     unique.add(edge.Source);
     unique.add(edge.Target);
+    degree.set(edge.Source, (degree.get(edge.Source) || 0) + edge.Count);
+    degree.set(edge.Target, (degree.get(edge.Target) || 0) + edge.Count);
   }
+  const maxDeg = Math.max(1, ...degree.values());
   const names = [...unique].sort();
   const cache = "ttgs-layout-v1/" + key;
   let stored = {};
@@ -53,24 +57,26 @@ export function topology(el, edges, key, select, impacts = []) {
       angle = i * 2.3999632,
       r = Math.sqrt(i + 1);
     const hot = impactedNodes.has(id);
+    const weight = Math.log1p(degree.get(id) || 1) / Math.log1p(maxDeg);
+    const baseSize = 5 + Math.round(weight * 5);
     graph.addNode(id, {
       x: p?.x ?? r * Math.cos(angle),
       y: p?.y ?? r * Math.sin(angle),
-      size: hot ? 7 : 5,
+      size: hot ? Math.max(8, baseSize + 2) : baseSize,
       label: id.split("/").filter(Boolean).at(-1),
       color: hot
-        ? "#c85c1b"
+        ? "#e11d48"
         : id.startsWith("db/")
-          ? "#bd7d36"
-          : "#14817c",
+          ? "#d97706"
+          : "#0d9488",
     });
   });
   edges.forEach((e) => {
     const addMS = impactByEdge.get(`${e.Source}\0${e.Target}`) || 0;
     graph.addDirectedEdge(e.Source, e.Target, {
-      size: addMS !== 0 ? 1.8 : 0.6,
+      size: addMS !== 0 ? 2.2 : 0.85,
       type: "arrow",
-      color: addMS > 0 ? "#d95f18" : addMS < 0 ? "#0e6b3f" : "#a5bfbe",
+      color: addMS > 0 ? "#e11d48" : addMS < 0 ? "#059669" : "#94a3b8",
       weight: Math.log1p(e.Count),
     });
   });
@@ -79,7 +85,10 @@ export function topology(el, edges, key, select, impacts = []) {
     defaultEdgeType: "arrow",
     hideEdgesOnMove: true,
     renderEdgeLabels: false,
-    labelDensity: 0.5,
+    labelDensity: 0.65,
+    labelFont: "Inter, system-ui, sans-serif",
+    labelColor: { color: "#0f172a" },
+    labelWeight: "600",
   });
   view.on("clickNode", (e) => select(e.node));
   let layout, timer;
@@ -162,22 +171,36 @@ export function distribution(el, s) {
     }
     return round2(s[kind][q]);
   };
-  const colors = ["#64748b", "#08716a", "#d95f18"];
+  const colors = ["#94a3b8", "#0d9488", "#ea580c"];
   chart.setOption({
     color: colors,
     tooltip: {
       trigger: "axis",
       axisPointer: { type: "shadow" },
+      backgroundColor: "#0f172a",
+      borderColor: "#1e293b",
+      textStyle: { color: "#f8fafc", fontSize: 12 },
       valueFormatter: (v) => `${v} ms`,
     },
-    legend: { top: 0 },
-    grid: { left: 56, right: 16, top: 34, bottom: 26 },
-    xAxis: { type: "category", data: qs },
-    yAxis: { type: "value", name: "ms" },
+    legend: { top: 0, textStyle: { color: "#475569", fontSize: 12 } },
+    grid: { left: 56, right: 16, top: 36, bottom: 26 },
+    xAxis: {
+      type: "category",
+      data: qs,
+      axisLine: { lineStyle: { color: "#cbd5e1" } },
+      axisLabel: { color: "#334155", fontWeight: 600 },
+    },
+    yAxis: {
+      type: "value",
+      name: "ms",
+      splitLine: { lineStyle: { color: "#e2e8f0", type: "dashed" } },
+      axisLabel: { color: "#64748b" },
+    },
     series: ["Baseline", "Simulated", "Delta"].map((k, i) => ({
       name: ["Mevcut (Baseline)", "Senaryo", "Ek gecikme"][i],
       type: "bar",
-      barMaxWidth: 28,
+      barMaxWidth: 26,
+      itemStyle: { borderRadius: [4, 4, 0, 0] },
       data: qs.map((q) => pick(k, q)),
     })),
   });

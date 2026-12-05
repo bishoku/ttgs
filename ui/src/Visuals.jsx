@@ -108,52 +108,58 @@ function cardColors(status, isSelected) {
   switch (status) {
     case "critical-new":
       return {
-        fill: "#fdebe7",
-        stroke: isSelected ? "#17373f" : "#b42318",
-        strokeWidth: isSelected ? 2.5 : 2.2,
+        fill: "#fff5f5",
+        stroke: isSelected ? "#0f172a" : "#dc2626",
+        strokeWidth: isSelected ? 2.4 : 1.8,
         dash: undefined,
-        accent: "#b42318",
+        accent: "#dc2626",
+        stripe: "#dc2626",
       };
     case "critical-both":
     case "barrier-critical":
       return {
-        fill: status === "barrier-critical" ? "#fff1e6" : "#fff5ed",
-        stroke: isSelected ? "#17373f" : "#c85c1b",
-        strokeWidth: isSelected ? 2.5 : 2,
+        fill: status === "barrier-critical" ? "#fff7ed" : "#fffaf5",
+        stroke: isSelected ? "#0f172a" : "#ea580c",
+        strokeWidth: isSelected ? 2.4 : 1.8,
         dash: undefined,
-        accent: "#c85c1b",
+        accent: "#c2410c",
+        stripe: "#ea580c",
       };
     case "critical-old":
       return {
-        fill: "#eef7f6",
-        stroke: isSelected ? "#17373f" : "#08716a",
-        strokeWidth: 1.8,
+        fill: "#f0fdfa",
+        stroke: isSelected ? "#0f172a" : "#0d9488",
+        strokeWidth: 1.6,
         dash: "5 3",
-        accent: "#08716a",
+        accent: "#0f766e",
+        stripe: "#0d9488",
       };
     case "endpoint":
       return {
-        fill: "#e8f3f1",
-        stroke: isSelected ? "#17373f" : "#08716a",
+        fill: "#f0fdfa",
+        stroke: isSelected ? "#0f172a" : "#0d9488",
         strokeWidth: 1.8,
         dash: undefined,
-        accent: "#08716a",
+        accent: "#0f766e",
+        stripe: "#0d9488",
       };
     case "barrier":
       return {
-        fill: "#eff3f6",
-        stroke: isSelected ? "#17373f" : "#64748b",
-        strokeWidth: 1.5,
+        fill: "#f8fafc",
+        stroke: isSelected ? "#0f172a" : "#94a3b8",
+        strokeWidth: 1.4,
         dash: undefined,
         accent: "#475569",
+        stripe: "#64748b",
       };
     default:
       return {
-        fill: "#f8fbfb",
-        stroke: isSelected ? "#17373f" : "#9db8b4",
-        strokeWidth: isSelected ? 2.2 : 1.4,
+        fill: "#ffffff",
+        stroke: isSelected ? "#0f172a" : "#cbd5e1",
+        strokeWidth: isSelected ? 2.2 : 1.3,
         dash: undefined,
-        accent: "#466664",
+        accent: "#475569",
+        stripe: "#94a3b8",
       };
   }
 }
@@ -261,6 +267,9 @@ export function DagPlot({ record, dag, outcome, selected, select }) {
             aria-label="Yürütme bağımlılıkları"
           >
             <defs>
+              <filter id="dag-shadow" x="-6%" y="-6%" width="112%" height="118%">
+                <feDropShadow dx="0" dy="2" stdDeviation="2.5" floodColor="#0f172a" floodOpacity="0.08" />
+              </filter>
               <marker
                 id="dag-arrow"
                 viewBox="0 0 10 10"
@@ -270,18 +279,18 @@ export function DagPlot({ record, dag, outcome, selected, select }) {
                 markerHeight="6"
                 orient="auto-start-reverse"
               >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="#88a3a0" />
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8" />
               </marker>
               <marker
                 id="dag-arrow-crit"
                 viewBox="0 0 10 10"
                 refX="8"
                 refY="5"
-                markerWidth="6"
-                markerHeight="6"
+                markerWidth="6.5"
+                markerHeight="6.5"
                 orient="auto-start-reverse"
               >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="#c85c1b" />
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#ea580c" />
               </marker>
             </defs>
 
@@ -385,38 +394,47 @@ export function DagPlot({ record, dag, outcome, selected, select }) {
                   <rect
                     width={w}
                     height={h}
-                    rx="7"
+                    rx="8"
                     fill={style.fill}
                     stroke={style.stroke}
                     strokeWidth={style.strokeWidth}
                     strokeDasharray={style.dash}
+                    filter="url(#dag-shadow)"
+                  />
+                  <rect
+                    x="0.5"
+                    y="0.5"
+                    width="4.5"
+                    height={h - 1}
+                    rx="2"
+                    fill={style.stripe}
                   />
                   <text
-                    x="10"
+                    x="12"
                     y={compact ? "18" : "19"}
                     fontSize="11.5"
                     fontWeight="700"
-                    fill="#17373f"
+                    fill="#0f172a"
                   >
-                    {trimText(ln.title, compact ? 20 : 26)}
+                    {trimText(ln.title, compact ? 19 : 25)}
                   </text>
                   <text
-                    x="10"
+                    x="12"
                     y={compact ? "34" : "36"}
                     fontSize="10"
-                    fill="#466664"
+                    fill="#475569"
                   >
-                    {trimText(compact ? ln.subtitle : ln.subtitle, compact ? 22 : 28)}
+                    {trimText(ln.subtitle, compact ? 21 : 27)}
                   </text>
                   {!compact && (
                     <text
-                      x="10"
+                      x="12"
                       y="52"
                       fontSize="10"
-                      fontWeight="600"
+                      fontWeight="700"
                       fill={style.accent}
                     >
-                      {trimText(metricsLine, 29)}
+                      {trimText(metricsLine, 28)}
                     </text>
                   )}
                 </g>

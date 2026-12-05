@@ -7,6 +7,7 @@ import {
 } from "./dagModel";
 import { ms, short } from "./client";
 import { NodeKindBadge } from "./NodeTag";
+import { describeExclusion } from "./TraceHealth";
 
 const latency = (ns) =>
   ns > 0 && ns < 1e6
@@ -71,6 +72,9 @@ export default function Trace({ data, onClose }) {
   const [spanSearch, setSpanSearch] = useState("");
   const [alignedView, setAlignedView] = useState(false);
   const [waterfallMode, setWaterfallMode] = useState("service-db");
+  const [studioTab, setStudioTab] = useState(
+    d.Reason === "" && d.Nodes?.length > 0 ? "flow" : "waterfall",
+  );
   const dialogRef = useRef(null);
   const titleId = useId();
 
@@ -475,325 +479,529 @@ export default function Trace({ data, onClose }) {
   const before = new Set(o?.Baseline.Path || []);
   const after = new Set(o?.Simulated.Path || []);
 
+  const criticalStrip = useMemo(() => {
+    if (!logical.nodes.length) return [];
+    return logical.nodes.filter(
+      (ln) =>
+        ln.isCrit ||
+        ln.status === "endpoint" ||
+        ln.status === "critical-new" ||
+        ln.status === "critical-both",
+    );
+  }, [logical.nodes]);
+
+  const diagCount =
+    omittedEntries.length +
+    asyncEntries.length +
+    (child && parent ? 1 : 0) +
+    (d.Reason ? 1 : 0);
+  const deltaNS = o ? o.Simulated.NS - o.Baseline.NS : 0;
+
   return (
     <dialog ref={dialogRef} closedby="any" aria-labelledby={titleId}>
-      <header className="dialog-header">
-        <div>
-          <h1 id={titleId} className="dialog-title">
-            {r.Endpoint}
-          </h1>
-          <div className="badge-row">
-            {d.RecoveredRoot && (
-              <span className="badge status-beneficial">Kurtarılan kök</span>
+      <div className="trace-sticky-head">
+        <header className="dialog-header">
+          <div>
+            <h1 id={titleId} className="dialog-title">
+              {r.Endpoint}
+            </h1>
+            <div className="badge-row">
+              {data.scenario && (
+                <span className="badge">Senaryo: {data.scenario}</span>
+              )}
+              <span className="badge">Trace: {r.Trace.slice(0, 12)}</span>
+              {d.RecoveredRoot && (
+                <span className="badge status-beneficial">Kurtarılan kök</span>
+              )}
+              {reattachedCount > 0 && (
+                <span
+                  className="badge status-recommended"
+                  title="Üst span’ı eksik olan ön-plan servis alt ağaçları zaman/hedef eşleşmesiyle isteğe yeniden bağlandı"
+                >
+                  Yeniden bağlanan yetim ({reattachedCount})
+                </span>
+              )}
+              {d.CollapsedInternal > 0 && (
+                <span
+                  className="badge status-recommended"
+                  title="Aynı servis içindeki ara INTERNAL sarmalayıcı span’lar katlanarak altındaki harici RPC/DB çağrıları doğrudan üst span’a bağlandı"
+                >
+                  Katlanan internal ({d.CollapsedInternal})
+                </span>
+              )}
+              {reconciledCount > 0 && (
+                <span className="badge status-recommended">
+                  Senkron kurtarılan ({reconciledCount})
+                </span>
+              )}
+              {alignedCount > 0 && (
+                <span className="badge status-recommended">
+                  Saat hizalanan ({alignedCount})
+                </span>
+              )}
+              {inferredJoinSet.size > 0 && (
+                <span className="badge">
+                  Çıkarılan join ({inferredJoinSet.size})
+                </span>
+              )}
+              {asyncEntries.length > 0 && (
+                <span className="badge status-neutral">
+                  İzole async ({asyncEntries.length})
+                </span>
+              )}
+              {omittedEntries.length > 0 && (
+                <span className="badge state-failed">
+                  Model dışı ({omittedEntries.length})
+                </span>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="trace-close-btn"
+            onClick={() => dialogRef.current?.close()}
+          >
+            Kapat ✕
+          </button>
+        </header>
+
+        <div className="trace-summary-bar">
+          <div className="trace-latency-hero">
+            {o ? (
+              <>
+                <strong>
+                  {latency(o.Baseline.NS)}
+                  {data.scenario ? ` → ${latency(o.Simulated.NS)}` : ""}
+                </strong>
+                {data.scenario && (
+                  <span
+                    className={`trace-delta-pill ${
+                      deltaNS < 0 ? "improved" : deltaNS === 0 ? "zero" : ""
+                    }`}
+                  >
+                    {deltaNS > 0 ? "+" : ""}
+                    {latency(deltaNS)}
+                  </span>
+                )}
+              </>
+            ) : d.Reason === "" ? (
+              <strong>Baseline: {latency(d.Observed)}</strong>
+            ) : (
+              <>
+                <strong>Gözlenen: {latency(d.Observed)}</strong>
+                <span className="trace-delta-pill">
+                  Dışlandı: {describeExclusion(d.Reason).label}
+                </span>
+              </>
             )}
-            {reattachedCount > 0 && (
-              <span
-                className="badge status-recommended"
-                title="Üst span’ı eksik olan ön-plan servis alt ağaçları zaman/hedef eşleşmesiyle isteğe yeniden bağlandı"
+          </div>
+
+          <div
+            className="trace-tabs"
+            role="tablist"
+            aria-label="Trace inceleme görünümleri"
+          >
+            {d.Reason === "" && d.Nodes?.length > 0 && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={studioTab === "flow"}
+                onClick={() => setStudioTab("flow")}
               >
-                Yeniden bağlanan yetim ({reattachedCount})
-              </span>
+                Yürütme Akışı &amp; Kritik Yol
+              </button>
             )}
-            {d.CollapsedInternal > 0 && (
-              <span
-                className="badge status-recommended"
-                title="Aynı servis içindeki ara INTERNAL sarmalayıcı span’lar katlanarak altındaki harici RPC/DB çağrıları doğrudan üst span’a bağlandı"
-              >
-                Katlanan internal ({d.CollapsedInternal})
-              </span>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={studioTab === "waterfall"}
+              onClick={() => setStudioTab("waterfall")}
+            >
+              Servis &amp; DB Waterfall ({serviceDbSpans.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={studioTab === "diagnostics"}
+              onClick={() => setStudioTab("diagnostics")}
+            >
+              Tanılama &amp; Dışlama ({diagCount})
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="trace-body">
+        {data.selection && data.selection !== r.Endpoint && (
+          <p className="muted">Seçilen sonuç · {data.selection}</p>
+        )}
+        {data.scenarioReason && (
+          <div className="notice-box warn">
+            <strong>{describeExclusion(data.scenarioReason).label}:</strong>{" "}
+            {describeExclusion(data.scenarioReason).why}{" "}
+            <span>{describeExclusion(data.scenarioReason).action}</span>
+          </div>
+        )}
+        {d.Reason !== "" && (
+          <div className="notice-box warn">
+            <strong>
+              Trace model dışı ({describeExclusion(d.Reason).label}):
+            </strong>{" "}
+            {describeExclusion(d.Reason).why}{" "}
+            <span>{describeExclusion(d.Reason).action}</span>
+          </div>
+        )}
+        {data.clockBoundaryResolved && (
+          <p className="impact-story">
+            Bu dışlama önceki hesaptan. Güncel motor bu trace’i modelleyebiliyor.
+            Yeni bir senaryo çalıştırarak güncel sonucu alabilirsiniz.
+          </p>
+        )}
+
+        {studioTab === "diagnostics" && (
+          <>
+            {child && parent && (
+              <div className="notice-box warn">
+                <p>
+                  <strong>Saat sınırı uyarısı:</strong> Alt span, doğrudan üst
+                  span’ın kayıtlı zaman aralığının dışına taşıyor.
+                </p>
+                <p>
+                  Alt span{" "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStudioTab("waterfall");
+                      selectSpan(child.ID);
+                    }}
+                  >
+                    {short(child.Service)} · {child.Op}
+                  </button>
+                  {" · "}Üst span{" "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStudioTab("waterfall");
+                      selectSpan(parent.ID);
+                    }}
+                  >
+                    {short(parent.Service)} · {parent.Op}
+                  </button>
+                  {boundary.StartsEarlyNS > 0 &&
+                    ` · ${latency(boundary.StartsEarlyNS)} erken başladı`}
+                  {boundary.EndsLateNS > 0 &&
+                    ` · ${latency(boundary.EndsLateNS)} geç bitti`}
+                </p>
+              </div>
             )}
-            {reconciledCount > 0 && (
-              <span className="badge status-recommended">
-                Senkron kurtarılan ({reconciledCount})
-              </span>
-            )}
-            {alignedCount > 0 && (
-              <span className="badge status-recommended">
-                Saat hizalanan ({alignedCount})
-              </span>
-            )}
-            {inferredJoinSet.size > 0 && (
-              <span className="badge">
-                Çıkarılan join ({inferredJoinSet.size})
-              </span>
+            {omittedEntries.length > 0 && (
+              <div className="notice-box warn">
+                <strong>
+                  Model dışı bırakılan belirsiz dallar ({omittedEntries.length}):
+                </strong>
+                <ul className="diag-list">
+                  {omittedEntries.map(([id, reason]) => (
+                    <li key={id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStudioTab("waterfall");
+                          selectSpan(id);
+                        }}
+                      >
+                        {r.Spans[id]?.Op || id}
+                      </button>{" "}
+                      ·{" "}
+                      {reason === "orphan"
+                        ? "Üst span kayıtta yok."
+                        : reason === "clock-boundary"
+                          ? "Span zamanları saat/tolerans sınırlarını aşıyor."
+                          : "Üst isteğin bu dalı bekleyip beklemediği belirsiz."}{" "}
+                      Yanıt tahmini bu dalı kapsamıyor.
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
             {asyncEntries.length > 0 && (
-              <span className="badge status-neutral">
-                İzole async ({asyncEntries.length})
-              </span>
-            )}
-          </div>
-        </div>
-        <button type="button" onClick={() => dialogRef.current?.close()}>
-          Kapat
-        </button>
-      </header>
-
-      {data.scenario && <p>Senaryo · {data.scenario}</p>}
-      {data.selection && data.selection !== r.Endpoint && (
-        <p>Seçilen sonuç · {data.selection}</p>
-      )}
-      <p>
-        {o ? (
-          <strong>
-            Bu isteğin süresi · {latency(o.Baseline.NS)}
-            {data.scenario &&
-              ` → ${latency(o.Simulated.NS)} (+${latency(o.Simulated.NS - o.Baseline.NS)})`}
-          </strong>
-        ) : data.scenarioReason ? (
-          "Gözlenen istek süresi · " +
-          latency(d.Observed) +
-          ". Hedeflenen dal için yanıtın ne kadar beklediği belirlenemedi."
-        ) : d.Reason === "" ? (
-          <strong>Gözlenen baseline süresi · {latency(d.Observed)}</strong>
-        ) : (
-          "Dışlama · " + d.Reason
-        )}
-      </p>
-
-      {data.clockBoundaryResolved && (
-        <p>
-          Bu dışlama önceki hesaptan. Güncel motor bu trace’i modelleyebiliyor.
-          Yeni bir senaryo çalıştırarak güncel sonucu alabilirsiniz.
-        </p>
-      )}
-      {child && parent && (
-        <div className="notice-box warn">
-          <p>
-            <strong>Saat sınırı uyarısı:</strong> Alt span, doğrudan üst span’ın
-            kayıtlı zaman aralığının dışına taşıyor.
-          </p>
-          <p>
-            Alt span{" "}
-            <button type="button" onClick={() => selectSpan(child.ID)}>
-              {short(child.Service)} · {child.Op}
-            </button>
-            {" · "}Üst span{" "}
-            <button type="button" onClick={() => selectSpan(parent.ID)}>
-              {short(parent.Service)} · {parent.Op}
-            </button>
-            {boundary.StartsEarlyNS > 0 &&
-              ` · ${latency(boundary.StartsEarlyNS)} erken başladı`}
-            {boundary.EndsLateNS > 0 &&
-              ` · ${latency(boundary.EndsLateNS)} geç bitti`}
-          </p>
-        </div>
-      )}
-      {omittedEntries.length > 0 && (
-        <div className="notice-box warn">
-          <strong>
-            Model dışı bırakılan belirsiz dallar ({omittedEntries.length}):
-          </strong>
-          <ul className="diag-list">
-            {omittedEntries.map(([id, reason]) => (
-              <li key={id}>
-                <button type="button" onClick={() => selectSpan(id)}>
-                  {r.Spans[id]?.Op || id}
-                </button>{" "}
-                ·{" "}
-                {reason === "orphan"
-                  ? "Üst span kayıtta yok."
-                  : reason === "clock-boundary"
-                    ? "Span zamanları saat/tolerans sınırlarını aşıyor."
-                    : "Üst isteğin bu dalı bekleyip beklemediği belirsiz."}{" "}
-                Yanıt tahmini bu dalı kapsamıyor.
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {asyncEntries.length > 0 && (
-        <details className="diag-group">
-          <summary>
-            Ön-plan yanıtından izole edilen asenkron dallar (
-            {asyncEntries.length})
-          </summary>
-          <ul className="diag-list">
-            {asyncEntries.map(([id, reason]) => (
-              <li key={id}>
-                <button type="button" onClick={() => selectSpan(id)}>
-                  {short(r.Spans[id]?.Service)} · {r.Spans[id]?.Op || id}
-                </button>{" "}
-                ·{" "}
-                {reason === "async-producer"
-                  ? "Kafka/mesaj yayını (PRODUCER) yanıtı beklemeyen asenkron dal olarak ayrıldı."
-                  : reason === "async-consumer"
-                    ? "Mesaj tüketici dalı (CONSUMER) ana yanıttan izole edildi."
-                    : reason === "detached-root"
-                      ? "Ayrık tüketici / arka plan kökü ana yanıttan izole edildi."
-                      : "Üst işlem yanıt döndükten sonra kapanan arka plan dalı izole edildi."}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-      {(alignedCount > 0 || reconciledCount > 0) && (
-        <details className="diag-group">
-          <summary>
-            Senkron kurtarma ve saat hizalama ({reconciledCount} kapsama +{" "}
-            {alignedCount} RPC saat düzeltmesi)
-          </summary>
-          <ul className="diag-list">
-            {Object.entries(reconciledMap).map(([id, deltaNS]) => (
-              <li key={`rec-${id}`}>
-                <button type="button" onClick={() => selectSpan(id)}>
-                  {short(r.Spans[id]?.Service)} · {r.Spans[id]?.Op || id}
-                </button>{" "}
-                için {latency(deltaNS)} küçük zaman taşması senkron üst zarfa
-                alındı.
-              </li>
-            ))}
-            {Object.keys(alignedMap).map((id) => (
-              <li key={`aln-${id}`}>
-                <button type="button" onClick={() => selectSpan(id)}>
-                  {short(r.Spans[id]?.Service)} · {r.Spans[id]?.Op || id}
-                </button>{" "}
-                için ham saat kayması ({alignedMap[id] >= 0 ? "+" : ""}
-                {latency(alignedMap[id])}) eşleşen istemci çağrısı içine
-                hizalandı.
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-      {data.scenario && impact && (
-        <p className="impact-story">{explainImpact(impact, o.Applied, calls)}</p>
-      )}
-      <small>
-        Trace · <code>{r.Trace}</code>
-      </small>
-
-      {breakdown && (
-        <div className="breakdown-box">
-          <h3>Kritik yol süre kırılımı</h3>
-          <div className="breakdown-bar" role="img" aria-label="Kritik yol süre dağılımı">
-            {breakdown.localPct > 0 && (
-              <span
-                className="seg-local"
-                style={{ width: breakdown.localPct + "%" }}
-                title={`Yerel işlem: ${latency(breakdown.localNS)}`}
-              />
-            )}
-            {breakdown.rpcPct > 0 && (
-              <span
-                className="seg-rpc"
-                style={{ width: breakdown.rpcPct + "%" }}
-                title={`Servisler arası RPC: ${latency(breakdown.rpcNS)}`}
-              />
-            )}
-            {breakdown.dbPct > 0 && (
-              <span
-                className="seg-db"
-                style={{ width: breakdown.dbPct + "%" }}
-                title={`Veritabanı: ${latency(breakdown.dbNS)}`}
-              />
-            )}
-            {breakdown.addedPct > 0 && (
-              <span
-                className="seg-rtt"
-                style={{ width: breakdown.addedPct + "%" }}
-                title={`Senaryo ek RTT: ${latency(breakdown.addedNS)}`}
-              />
-            )}
-          </div>
-          <div className="breakdown-legend">
-            <span>
-              <i className="swatch seg-local" /> Yerel işlem:{" "}
-              <strong>{latency(breakdown.localNS)}</strong> ({ms(breakdown.localPct)}%)
-            </span>
-            <span>
-              <i className="swatch seg-rpc" /> Servisler arası RPC:{" "}
-              <strong>{latency(breakdown.rpcNS)}</strong> ({ms(breakdown.rpcPct)}%)
-            </span>
-            <span>
-              <i className="swatch seg-db" /> Veritabanı:{" "}
-              <strong>{latency(breakdown.dbNS)}</strong> ({ms(breakdown.dbPct)}%)
-            </span>
-            {breakdown.addedNS > 0 && (
-              <span>
-                <i className="swatch seg-rtt" /> Senaryo ek RTT:{" "}
-                <strong>+{latency(breakdown.addedNS)}</strong> ({ms(breakdown.addedPct)}%)
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      {d.Reason === "" && d.Nodes?.length > 0 && (
-        <>
-          <h3>Execution DAG · yürütme akışı ve kritik yol</h3>
-          <DagPlot
-            record={r}
-            dag={d}
-            outcome={o}
-            selected={selected}
-            select={selectSpan}
-          />
-          {logical.nodes.length > 0 && (
-            <div className="table-wrapper scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Adım</th>
-                    <th>Servis / Hedef</th>
-                    <th>İşlem</th>
-                    <th className="num">Baseline (ms)</th>
-                    <th className="num">Ek RTT (ms)</th>
-                    <th className="num">Senaryo (ms)</th>
-                    <th className="num">Slack (ms)</th>
-                    <th>Durum</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {logical.nodes.map((ln, idx) => (
-                    <tr
-                      key={ln.id}
-                      className={selected === ln.spanId ? "selected" : ""}
-                      onClick={() => selectSpan(ln.spanId)}
-                    >
-                      <td className="num">{idx + 1}</td>
-                      <td>
-                        {ln.role !== "join" && (
-                          <>
-                            <NodeKindBadge
-                              id={ln.role === "db" ? "db/x" : ln.service}
-                            />{" "}
-                          </>
-                        )}
-                        <strong>{ln.title}</strong>
-                      </td>
-                      <td>{ln.subtitle}</td>
-                      <td className="num">{ms(ln.baseNS / 1e6)}</td>
-                      <td className="num">
-                        {ln.addNS !== 0 ? `+${ms(ln.addNS / 1e6)}` : "—"}
-                      </td>
-                      <td className="num">{ms(ln.simNS / 1e6)}</td>
-                      <td className="num">{ms(ln.slackNS / 1e6)}</td>
-                      <td>
-                        <span
-                          className={`badge ${
-                            ln.status === "critical-new"
-                              ? "state-failed"
-                              : ln.isCrit
-                                ? "status-recommended"
-                                : ln.status === "critical-old"
-                                  ? "status-beneficial"
-                                  : ""
-                          }`}
-                        >
-                          {STEP_STATUS_LABELS[ln.status] || ln.status}
-                        </span>
-                      </td>
-                    </tr>
+              <details className="diag-group" open>
+                <summary>
+                  Ön-plan yanıtından izole edilen asenkron dallar (
+                  {asyncEntries.length})
+                </summary>
+                <ul className="diag-list">
+                  {asyncEntries.map(([id, reason]) => (
+                    <li key={id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStudioTab("waterfall");
+                          selectSpan(id);
+                        }}
+                      >
+                        {short(r.Spans[id]?.Service)} · {r.Spans[id]?.Op || id}
+                      </button>{" "}
+                      ·{" "}
+                      {reason === "async-producer"
+                        ? "Kafka/mesaj yayını (PRODUCER) yanıtı beklemeyen asenkron dal olarak ayrıldı."
+                        : reason === "async-consumer"
+                          ? "Mesaj tüketici dalı (CONSUMER) ana yanıttan izole edildi."
+                          : reason === "detached-root"
+                            ? "Ayrık tüketici / arka plan kökü ana yanıttan izole edildi."
+                            : "Üst işlem yanıt döndükten sonra kapanan arka plan dalı izole edildi."}
+                    </li>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
-      )}
+                </ul>
+              </details>
+            )}
+            {(alignedCount > 0 || reconciledCount > 0 || reattachedCount > 0) && (
+              <details className="diag-group" open>
+                <summary>
+                  Otomatik kurtarma ve saat hizalama ({reattachedCount} yetim +{" "}
+                  {reconciledCount} zarf + {alignedCount} RPC saat düzeltmesi)
+                </summary>
+                <ul className="diag-list">
+                  {Object.entries(d.ReattachedOrphans || {}).map(([oid, pid]) => (
+                    <li key={`orp-${oid}`}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStudioTab("waterfall");
+                          selectSpan(oid);
+                        }}
+                      >
+                        {short(r.Spans[oid]?.Service)} · {r.Spans[oid]?.Op || oid}
+                      </button>{" "}
+                      yetim alt ağacı{" "}
+                      <code>{r.Spans[pid]?.Op || pid}</code> altına yeniden bağlandı.
+                    </li>
+                  ))}
+                  {Object.entries(reconciledMap).map(([id, deltaNS]) => (
+                    <li key={`rec-${id}`}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStudioTab("waterfall");
+                          selectSpan(id);
+                        }}
+                      >
+                        {short(r.Spans[id]?.Service)} · {r.Spans[id]?.Op || id}
+                      </button>{" "}
+                      için {latency(deltaNS)} küçük zaman taşması senkron üst
+                      zarfa alındı.
+                    </li>
+                  ))}
+                  {Object.keys(alignedMap).map((id) => (
+                    <li key={`aln-${id}`}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStudioTab("waterfall");
+                          selectSpan(id);
+                        }}
+                      >
+                        {short(r.Spans[id]?.Service)} · {r.Spans[id]?.Op || id}
+                      </button>{" "}
+                      için ham saat kayması ({alignedMap[id] >= 0 ? "+" : ""}
+                      {latency(alignedMap[id])}) eşleşen istemci çağrısı içine
+                      hizalandı.
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {diagCount === 0 &&
+              alignedCount === 0 &&
+              reconciledCount === 0 &&
+              reattachedCount === 0 && (
+                <p className="muted">
+                  Bu trace’te dışlanan dal, saat sınırı uyarısı veya asenkron
+                  izolasyon bulunmuyor.
+                </p>
+              )}
+          </>
+        )}
 
-      <h3>Waterfall · zaman çizelgesi ve saat uyumu</h3>
+        {studioTab === "flow" && d.Reason === "" && d.Nodes?.length > 0 && (
+          <>
+            {data.scenario && impact && (
+              <p className="impact-story">
+                {explainImpact(impact, o.Applied, calls)}
+              </p>
+            )}
+            {breakdown && (
+              <div className="breakdown-box">
+                <h3>Kritik yol süre kırılımı</h3>
+                <div className="breakdown-bar" role="img" aria-label="Kritik yol süre dağılımı">
+                  {breakdown.localPct > 0 && (
+                    <span
+                      className="seg-local"
+                      style={{ width: breakdown.localPct + "%" }}
+                      title={`Yerel işlem: ${latency(breakdown.localNS)}`}
+                    />
+                  )}
+                  {breakdown.rpcPct > 0 && (
+                    <span
+                      className="seg-rpc"
+                      style={{ width: breakdown.rpcPct + "%" }}
+                      title={`Servisler arası RPC: ${latency(breakdown.rpcNS)}`}
+                    />
+                  )}
+                  {breakdown.dbPct > 0 && (
+                    <span
+                      className="seg-db"
+                      style={{ width: breakdown.dbPct + "%" }}
+                      title={`Veritabanı: ${latency(breakdown.dbNS)}`}
+                    />
+                  )}
+                  {breakdown.addedPct > 0 && (
+                    <span
+                      className="seg-rtt"
+                      style={{ width: breakdown.addedPct + "%" }}
+                      title={`Senaryo ek RTT: ${latency(breakdown.addedNS)}`}
+                    />
+                  )}
+                </div>
+                <div className="breakdown-legend">
+                  <span>
+                    <i className="swatch seg-local" /> Yerel CPU:{" "}
+                    <strong>{latency(breakdown.localNS)}</strong> ({ms(breakdown.localPct)}%)
+                  </span>
+                  <span>
+                    <i className="swatch seg-rpc" /> Servisler arası RPC:{" "}
+                    <strong>{latency(breakdown.rpcNS)}</strong> ({ms(breakdown.rpcPct)}%)
+                  </span>
+                  <span>
+                    <i className="swatch seg-db" /> Veritabanı:{" "}
+                    <strong>{latency(breakdown.dbNS)}</strong> ({ms(breakdown.dbPct)}%)
+                  </span>
+                  {breakdown.addedNS > 0 && (
+                    <span>
+                      <i className="swatch seg-rtt" /> Senaryo ek RTT:{" "}
+                      <strong>+{latency(breakdown.addedNS)}</strong> ({ms(breakdown.addedPct)}%)
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {criticalStrip.length > 0 && (
+              <div className="crit-strip">
+                <div className="crit-strip-head">
+                  <span>
+                    Kritik yol özeti ({criticalStrip.length} adım · en uzun zincir)
+                  </span>
+                  <small>Adıma tıklayarak Waterfall’da odaklanın</small>
+                </div>
+                <div className="crit-chain">
+                  {criticalStrip.map((ln, idx) => (
+                    <React.Fragment key={`cs-${ln.id}`}>
+                      {idx > 0 && (
+                        <span className="crit-arrow" aria-hidden="true">
+                          →
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className={`crit-node-pill ${ln.addNS > 0 ? "added" : ""}`}
+                        onClick={() => {
+                          selectSpan(ln.spanId);
+                          setStudioTab("waterfall");
+                        }}
+                      >
+                        {ln.role !== "join" && (
+                          <NodeKindBadge
+                            id={ln.role === "db" ? "db/x" : ln.service}
+                          />
+                        )}
+                        <span>{ln.title}</span>
+                        {ln.addNS > 0 ? (
+                          <strong>+{ms(ln.addNS / 1e6)} ms</strong>
+                        ) : ln.simNS > 0 ? (
+                          <small>{ms(ln.simNS / 1e6)} ms</small>
+                        ) : null}
+                      </button>
+                    </React.Fragment>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <h3>Execution DAG · yürütme akışı ve paralel bariyerler</h3>
+            <DagPlot
+              record={r}
+              dag={d}
+              outcome={o}
+              selected={selected}
+              select={selectSpan}
+            />
+            {logical.nodes.length > 0 && (
+              <div className="table-wrapper scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Adım</th>
+                      <th>Servis / Hedef</th>
+                      <th>İşlem</th>
+                      <th className="num">Baseline (ms)</th>
+                      <th className="num">Ek RTT (ms)</th>
+                      <th className="num">Senaryo (ms)</th>
+                      <th className="num">Slack (ms)</th>
+                      <th>Durum</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {logical.nodes.map((ln, idx) => (
+                      <tr
+                        key={ln.id}
+                        className={selected === ln.spanId ? "selected" : ""}
+                        onClick={() => selectSpan(ln.spanId)}
+                      >
+                        <td className="num">{idx + 1}</td>
+                        <td>
+                          {ln.role !== "join" && (
+                            <>
+                              <NodeKindBadge
+                                id={ln.role === "db" ? "db/x" : ln.service}
+                              />{" "}
+                            </>
+                          )}
+                          <strong>{ln.title}</strong>
+                        </td>
+                        <td>{ln.subtitle}</td>
+                        <td className="num">{ms(ln.baseNS / 1e6)}</td>
+                        <td className="num">
+                          {ln.addNS !== 0 ? `+${ms(ln.addNS / 1e6)}` : "—"}
+                        </td>
+                        <td className="num">{ms(ln.simNS / 1e6)}</td>
+                        <td className="num">{ms(ln.slackNS / 1e6)}</td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              ln.status === "critical-new"
+                                ? "state-failed"
+                                : ln.isCrit
+                                  ? "status-recommended"
+                                  : ln.status === "critical-old"
+                                    ? "status-beneficial"
+                                    : ""
+                            }`}
+                          >
+                            {STEP_STATUS_LABELS[ln.status] || ln.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        )}
+
+        {studioTab === "waterfall" && (
+          <>
+            <h3>Waterfall · servis &amp; DB çağrı ağacı ve zaman çizelgesi</h3>
       <div className="waterfall-toolbar">
         <div
           className="segmented"
@@ -1057,6 +1265,9 @@ export default function Trace({ data, onClose }) {
           </div>
         </details>
       )}
+          </>
+        )}
+      </div>
     </dialog>
   );
 }

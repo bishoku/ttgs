@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { formatBytes, request, sourceTypeLabel, uploadImport } from "./client";
 import SortableTable from "./SortableTable";
+import TraceHealth from "./TraceHealth";
 
 export default function DatasetPanel({
   cfg,
@@ -805,72 +806,56 @@ export default function DatasetPanel({
         )}
       </section>
 
-      {activeIndex && activeJob && (
-        <section>
-          <h2>
-            Aktif snapshot kalitesi ve nedensellik özeti ·{" "}
-            <code>{activeJob.ID.slice(0, 8)}</code>
-          </h2>
-          <div className="cards">
-            <article>
-              <small>Alınan trace</small>
-              <strong>{activeIndex.Ingestion?.Fetched ?? 0}</strong>
-            </article>
-            <article>
-              <small>Toplam span</small>
-              <strong>{activeIndex.Ingestion?.Spans ?? 0}</strong>
-            </article>
-            <article>
-              <small>Saat hizalanan RPC</small>
-              <strong>{activeIndex.CausalStats?.["aligned-rpc"] ?? 0}</strong>
-            </article>
-            {(activeIndex.CausalStats?.["reattached-orphan"] ?? 0) > 0 && (
-              <article>
-                <small>Yeniden bağlanan yetim</small>
-                <strong>
-                  {activeIndex.CausalStats?.["reattached-orphan"] ?? 0}
-                </strong>
-              </article>
-            )}
-            {(activeIndex.CausalStats?.["collapsed-internal"] ?? 0) > 0 && (
-              <article>
-                <small>Katlanan internal</small>
-                <strong>
-                  {activeIndex.CausalStats?.["collapsed-internal"] ?? 0}
-                </strong>
-              </article>
-            )}
-            {(activeIndex.CausalStats?.["reconciled-sync"] ?? 0) > 0 && (
-              <article>
-                <small>Senkron zarf kurtarılan</small>
-                <strong>
-                  {activeIndex.CausalStats?.["reconciled-sync"] ?? 0}
-                </strong>
-              </article>
-            )}
-            <article>
-              <small>Çıkarılan paralel join</small>
-              <strong>{activeIndex.CausalStats?.["inferred-join"] ?? 0}</strong>
-            </article>
-            <article>
-              <small>İzole async dal</small>
-              <strong>{activeIndex.CausalStats?.["async-isolated"] ?? 0}</strong>
-            </article>
-            <article>
-              <small>Kurtarılan kök</small>
-              <strong>{activeIndex.CausalStats?.["recovered-root"] ?? 0}</strong>
-            </article>
-          </div>
-          {Object.keys(activeIndex.Quality || {}).length > 0 && (
-            <p className="muted">
-              Veri kalitesi sinyalleri:{" "}
-              {Object.entries(activeIndex.Quality)
-                .map(([k, v]) => `${k}: ${v}`)
-                .join(" · ")}
-            </p>
-          )}
-        </section>
-      )}
+      {activeIndex && activeJob && (() => {
+        let fullEligible = 0;
+        let partialEligible = 0;
+        const excludedMap = {};
+        for (const counts of Object.values(activeIndex.Endpoints || {})) {
+          for (const [state, n] of Object.entries(counts || {})) {
+            if (state === "eligible") fullEligible += n;
+            else if (state === "eligible-partial") partialEligible += n;
+            else excludedMap[state] = (excludedMap[state] || 0) + n;
+          }
+        }
+        return (
+          <section>
+            <div className="section-head">
+              <div>
+                <h2>
+                  Aktif snapshot kalitesi ve dışlama özeti ·{" "}
+                  <code>{activeJob.ID.slice(0, 8)}</code>
+                </h2>
+                <p className="muted">
+                  {activeIndex.Ingestion?.Fetched ?? 0} trace ·{" "}
+                  {(activeIndex.Ingestion?.Spans ?? 0).toLocaleString("tr-TR")} span ·{" "}
+                  {activeIndex.Nodes?.length ?? 0} servis/DB düğümü ·{" "}
+                  {activeIndex.Edges?.length ?? 0} yönlü kenar
+                </p>
+              </div>
+              <div className="action-row">
+                <span className="badge status-recommended">
+                  {activeJob.Engine || "—"}
+                </span>
+                <button
+                  type="button"
+                  className="primary-outline"
+                  onClick={() => onOpenJob(activeJob)}
+                >
+                  Bağımlılık haritasını aç →
+                </button>
+              </div>
+            </div>
+            <TraceHealth
+              title="Trace uygunluk hunisi ve nedensellik kurtarma"
+              eligible={fullEligible}
+              partial={partialEligible}
+              excludedMap={excludedMap}
+              causalStats={activeIndex.CausalStats}
+              quality={activeIndex.Quality}
+            />
+          </section>
+        );
+      })()}
 
       <section>
         <div className="section-head">
