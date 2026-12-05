@@ -140,6 +140,10 @@ export default function Trace({ data, onClose }) {
   const asyncCallSet = useMemo(() => new Set(d.AsyncCalls || []), [d.AsyncCalls]);
   const alignedMap = d.AlignedServers || {};
   const alignedCount = Object.keys(alignedMap).length;
+  const reconciledMap = d.ReconciledSpans || {};
+  const reconciledCount = Object.keys(reconciledMap).length;
+  const asyncEntries = Object.entries(d.AsyncBranches || {});
+  const omittedEntries = Object.entries(d.OmittedBranches || {});
   const inferredJoinSet = useMemo(
     () => new Set(d.InferredJoins || []),
     [d.InferredJoins],
@@ -261,6 +265,11 @@ export default function Trace({ data, onClose }) {
             {d.RecoveredRoot && (
               <span className="badge status-beneficial">Kurtarılan kök</span>
             )}
+            {reconciledCount > 0 && (
+              <span className="badge status-recommended">
+                Senkron kurtarılan ({reconciledCount})
+              </span>
+            )}
             {alignedCount > 0 && (
               <span className="badge status-recommended">
                 Saat hizalanan ({alignedCount})
@@ -271,9 +280,9 @@ export default function Trace({ data, onClose }) {
                 Çıkarılan join ({inferredJoinSet.size})
               </span>
             )}
-            {Object.keys(d.AsyncBranches || {}).length > 0 && (
+            {asyncEntries.length > 0 && (
               <span className="badge status-neutral">
-                İzole async ({Object.keys(d.AsyncBranches).length})
+                İzole async ({asyncEntries.length})
               </span>
             )}
           </div>
@@ -333,42 +342,83 @@ export default function Trace({ data, onClose }) {
           </p>
         </div>
       )}
-      {Object.entries(d.OmittedBranches || {}).map(([id, reason]) => (
-        <p key={id}>
-          <button type="button" onClick={() => selectSpan(id)}>
-            {r.Spans[id]?.Op || id}
-          </button>{" "}
-          ·{" "}
-          {reason === "orphan"
-            ? "Üst span kayıtta yok."
-            : reason === "clock-boundary"
-              ? "Span zamanları üst span ile uyuşmuyor."
-              : "Üst isteğin bu asenkron dalı bekleyip beklemediği belirsiz."}{" "}
-          Yanıt tahmini bu dalı modellemiyor.
-        </p>
-      ))}
-      {Object.entries(d.AsyncBranches || {}).map(([id, reason]) => (
-        <p key={id}>
-          <button type="button" onClick={() => selectSpan(id)}>
-            {short(r.Spans[id]?.Service)} · {r.Spans[id]?.Op || id}
-          </button>{" "}
-          ·{" "}
-          {reason === "async-consumer"
-            ? "Asenkron tüketici dalı ana yanıttan izole edildi."
-            : reason === "detached-root"
-              ? "Ayrık tüketici kökü ana yanıttan izole edildi."
-              : "Üst işlem yanıt döndükten sonra kapanan arka plan dalı izole edildi."}
-        </p>
-      ))}
-      {Object.keys(alignedMap).map((id) => (
-        <p key={id}>
-          <button type="button" onClick={() => selectSpan(id)}>
-            {short(r.Spans[id]?.Service)} · {r.Spans[id]?.Op || id}
-          </button>{" "}
-          için ham saat kayması ({alignedMap[id] >= 0 ? "+" : ""}
-          {latency(alignedMap[id])}) eşleşen istemci çağrısı içine hizalandı.
-        </p>
-      ))}
+      {omittedEntries.length > 0 && (
+        <div className="notice-box warn">
+          <strong>
+            Model dışı bırakılan belirsiz dallar ({omittedEntries.length}):
+          </strong>
+          <ul className="diag-list">
+            {omittedEntries.map(([id, reason]) => (
+              <li key={id}>
+                <button type="button" onClick={() => selectSpan(id)}>
+                  {r.Spans[id]?.Op || id}
+                </button>{" "}
+                ·{" "}
+                {reason === "orphan"
+                  ? "Üst span kayıtta yok."
+                  : reason === "clock-boundary"
+                    ? "Span zamanları saat/tolerans sınırlarını aşıyor."
+                    : "Üst isteğin bu dalı bekleyip beklemediği belirsiz."}{" "}
+                Yanıt tahmini bu dalı kapsamıyor.
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {asyncEntries.length > 0 && (
+        <details className="diag-group">
+          <summary>
+            Ön-plan yanıtından izole edilen asenkron dallar (
+            {asyncEntries.length})
+          </summary>
+          <ul className="diag-list">
+            {asyncEntries.map(([id, reason]) => (
+              <li key={id}>
+                <button type="button" onClick={() => selectSpan(id)}>
+                  {short(r.Spans[id]?.Service)} · {r.Spans[id]?.Op || id}
+                </button>{" "}
+                ·{" "}
+                {reason === "async-producer"
+                  ? "Kafka/mesaj yayını (PRODUCER) yanıtı beklemeyen asenkron dal olarak ayrıldı."
+                  : reason === "async-consumer"
+                    ? "Mesaj tüketici dalı (CONSUMER) ana yanıttan izole edildi."
+                    : reason === "detached-root"
+                      ? "Ayrık tüketici / arka plan kökü ana yanıttan izole edildi."
+                      : "Üst işlem yanıt döndükten sonra kapanan arka plan dalı izole edildi."}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {(alignedCount > 0 || reconciledCount > 0) && (
+        <details className="diag-group">
+          <summary>
+            Senkron kurtarma ve saat hizalama ({reconciledCount} kapsama +{" "}
+            {alignedCount} RPC saat düzeltmesi)
+          </summary>
+          <ul className="diag-list">
+            {Object.entries(reconciledMap).map(([id, deltaNS]) => (
+              <li key={`rec-${id}`}>
+                <button type="button" onClick={() => selectSpan(id)}>
+                  {short(r.Spans[id]?.Service)} · {r.Spans[id]?.Op || id}
+                </button>{" "}
+                için {latency(deltaNS)} küçük zaman taşması senkron üst zarfa
+                alındı.
+              </li>
+            ))}
+            {Object.keys(alignedMap).map((id) => (
+              <li key={`aln-${id}`}>
+                <button type="button" onClick={() => selectSpan(id)}>
+                  {short(r.Spans[id]?.Service)} · {r.Spans[id]?.Op || id}
+                </button>{" "}
+                için ham saat kayması ({alignedMap[id] >= 0 ? "+" : ""}
+                {latency(alignedMap[id])}) eşleşen istemci çağrısı içine
+                hizalandı.
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {data.scenario && impact && (
         <p className="impact-story">{explainImpact(impact, o.Applied, calls)}</p>
       )}

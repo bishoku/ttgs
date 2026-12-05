@@ -444,6 +444,14 @@ export default function DatasetPanel({
               <small>Saat hizalanan RPC</small>
               <strong>{activeIndex.CausalStats?.["aligned-rpc"] ?? 0}</strong>
             </article>
+            {(activeIndex.CausalStats?.["reconciled-sync"] ?? 0) > 0 && (
+              <article>
+                <small>Senkron zarf kurtarılan</small>
+                <strong>
+                  {activeIndex.CausalStats?.["reconciled-sync"] ?? 0}
+                </strong>
+              </article>
+            )}
             <article>
               <small>Çıkarılan paralel join</small>
               <strong>{activeIndex.CausalStats?.["inferred-join"] ?? 0}</strong>

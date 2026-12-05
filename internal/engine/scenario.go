@@ -19,12 +19,14 @@ type Network struct {
 type Rule struct {
 	Source, Target, Service, Direction string
 	AdditionalRTTMS                    float64
+	RTTMultiplier                      float64 `json:",omitempty"`
 }
 type Scenario struct {
 	Name        string
 	Rules       []Rule
 	Network     *Network
 	StrictAsync bool `json:",omitempty"`
+	BestEffort  bool `json:",omitempty"`
 }
 type Match struct {
 	Rule int
@@ -87,6 +89,9 @@ func CompileRules(s Scenario, edges []Edge, catalogIDs ...string) (map[EdgeKey]M
 		if !validMS(r.AdditionalRTTMS) {
 			return nil, fmt.Errorf("rule %d: RTT must be finite milliseconds in [0,86400000]", i)
 		}
+		if math.IsNaN(r.RTTMultiplier) || r.RTTMultiplier < 0 || r.RTTMultiplier > 100 {
+			return nil, fmt.Errorf("rule %d: RTT multiplier must be in [0,100]", i)
+		}
 		for _, id := range []string{r.Source, r.Target, r.Service} {
 			if id != "" && !ids[id] {
 				return nil, fmt.Errorf("rule %d: unknown identity %s", i, id)
@@ -127,7 +132,11 @@ func CompileRules(s Scenario, edges []Edge, catalogIDs ...string) (map[EdgeKey]M
 				return nil, fmt.Errorf("equal priority rules overlap on %s -> %s", e.Source, e.Target)
 			}
 			if p > priority {
-				out[k] = Match{i, int64(math.Round(r.AdditionalRTTMS * 1e6))}
+				mult := r.RTTMultiplier
+				if mult == 0 {
+					mult = 1
+				}
+				out[k] = Match{i, int64(math.Round(r.AdditionalRTTMS * mult * 1e6))}
 				priority = p
 			}
 		}
@@ -167,6 +176,7 @@ type Outcome struct {
 	Baseline, Simulated Replay
 	Hits                map[int]int
 	AsyncHits           map[int]int `json:",omitempty"`
+	UncertainHits       map[int]int `json:",omitempty"`
 	Applied             map[string]Match
 }
 
@@ -174,11 +184,12 @@ func Simulate(r Record, d DAG, rules map[EdgeKey]Match) Outcome {
 	o := Outcome{Baseline: d.Replay(nil), Hits: map[int]int{}, Applied: map[string]Match{}}
 	layer := map[string]int64{}
 	async := map[string]bool{}
+	uncertain := map[string]bool{}
 	for _, id := range d.AsyncCalls {
 		async[id] = true
 	}
 	for _, id := range d.UncertainCalls {
-		async[id] = true
+		uncertain[id] = true
 	}
 	for _, c := range r.Calls {
 		if m, ok := rules[Key(c)]; ok {
@@ -187,6 +198,13 @@ func Simulate(r Record, d DAG, rules map[EdgeKey]Match) Outcome {
 					o.AsyncHits = map[int]int{}
 				}
 				o.AsyncHits[m.Rule]++
+				continue
+			}
+			if uncertain[c.ID] {
+				if o.UncertainHits == nil {
+					o.UncertainHits = map[int]int{}
+				}
+				o.UncertainHits[m.Rule]++
 				continue
 			}
 			o.Hits[m.Rule]++

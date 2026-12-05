@@ -49,7 +49,7 @@ type Manifest struct {
 var allowed = map[string]bool{}
 
 func init() {
-	for _, k := range strings.Fields("service.name service.namespace k8s.namespace.name k8s.cluster.name deployment.environment deployment.environment.name cloud.availability_zone cloud.region ttgs.dc http.route url.template rpc.method rpc.service rpc.system db.system.name db.system db.namespace db.name server.address net.peer.name net.sock.peer.addr peer.service messaging.system messaging.operation messaging.operation.type messaging.destination.name messaging.destination.template ttgs.join ttgs.detached ttgs.db.level") {
+	for _, k := range strings.Fields("service.name service.namespace k8s.namespace.name k8s.cluster.name deployment.environment deployment.environment.name cloud.availability_zone cloud.region ttgs.dc http.route url.template http.request.method http.method rpc.method rpc.service rpc.system db.system.name db.system db.namespace db.name db.operation.name db.operation server.address net.peer.name net.sock.peer.addr peer.service messaging.system messaging.operation messaging.operation.type messaging.destination.name messaging.destination.template messaging.destination messaging.destination_kind ttgs.join ttgs.detached ttgs.db.level") {
 		allowed[k] = true
 	}
 }
@@ -69,7 +69,7 @@ func safeOperation(s model.WireSpan) string {
 		}
 		return method
 	}
-	if dest := model.Get(s.Attributes, "messaging.destination.template", "messaging.destination.name"); dest != "" {
+	if dest := model.Get(s.Attributes, "messaging.destination.template", "messaging.destination.name", "messaging.destination"); dest != "" {
 		op := model.Get(s.Attributes, "messaging.operation.type", "messaging.operation")
 		if op != "" {
 			return op + " " + dest

@@ -148,7 +148,7 @@ func (a *App) trace(r *http.Request) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		if reason := x.DAG.ScenarioReasonWithOptions(x.Record, rules, j.Scenario.StrictAsync); reason != "" {
+		if reason := x.DAG.ScenarioReasonWithMode(x.Record, rules, j.Scenario.StrictAsync, j.Scenario.BestEffort); reason != "" {
 			out["scenarioReason"] = reason
 		} else {
 			o := engine.Simulate(x.Record, x.DAG, rules)

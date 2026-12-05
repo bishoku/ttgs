@@ -111,3 +111,24 @@ func TestServiceRuleIncludesOutboundDBAndPrecedence(t *testing.T) {
 		})
 	}
 }
+
+func TestRTTMultiplierAndBestEffortUncertain(t *testing.T) {
+	r := Normalize(fixture.PartialResponseTrace(0))
+	d := Compile(r)
+	catalogCall := r.Calls[1] // inside orphan branch ("catalog")
+	dbCall := r.Calls[0]      // synchronous DB inside root
+	rules := map[EdgeKey]Match{
+		Key(dbCall):      {Rule: 0, NS: 6e6}, // e.g. 3ms * 2 multiplier
+		Key(catalogCall): {Rule: 0, NS: 6e6},
+	}
+	if reason := d.ScenarioReasonWithMode(r, rules, false, false); reason != "uncertain-response-dependency" {
+		t.Fatalf("strict default should reject uncertain call, got %q", reason)
+	}
+	if reason := d.ScenarioReasonWithMode(r, rules, false, true); reason != "" {
+		t.Fatalf("best-effort should allow connected simulation, got %q", reason)
+	}
+	o := Simulate(r, d, rules)
+	if o.Simulated.NS-o.Baseline.NS != 6e6 || o.UncertainHits[0] != 1 {
+		t.Fatalf("expected +6ms on connected call and 1 UncertainHit, got delta=%d uncertain=%v", o.Simulated.NS-o.Baseline.NS, o.UncertainHits)
+	}
+}

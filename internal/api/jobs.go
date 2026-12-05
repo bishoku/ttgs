@@ -21,7 +21,7 @@ import (
 	"ttgs/internal/tempo"
 )
 
-const Version = "ttgs-6"
+const Version = "ttgs-7"
 
 type Job struct {
 	ID, Kind, State, Error, Dataset, Engine, Tenant string
@@ -165,20 +165,28 @@ func (a *App) cancel(id string) bool {
 type Artifact struct {
 	Record engine.Record
 	DAG    engine.DAG
+	Engine string `json:",omitempty"`
 }
 
-// Older snapshots retain the normalized record. Re-evaluate only exclusions
-// the new compiler can resolve, without rewriting published artifacts.
+// Older snapshots retain the normalized record. Re-evaluate stale engine revisions
+// or previously excluded branches under ttgs-7 without altering published runs.
 func (x *Artifact) refreshResponseModel(version string) {
 	switch version {
 	case Version:
-		if x.DAG.ClockBoundary != nil || len(x.DAG.OmittedBranches) > 0 || len(x.DAG.Overrunning) > 0 {
+		if x.Engine != Version || x.DAG.ClockBoundary != nil || len(x.DAG.OmittedBranches) > 0 || len(x.DAG.Overrunning) > 0 || x.DAG.Reason != "" {
 			x.DAG = engine.Compile(x.Record)
+			x.Engine = Version
+		}
+	case "ttgs-6":
+		if x.Engine != "ttgs-6" || x.DAG.ClockBoundary != nil || len(x.DAG.OmittedBranches) > 0 || len(x.DAG.Overrunning) > 0 {
+			x.DAG = engine.CompileRevision(x.Record, 6)
+			x.Engine = "ttgs-6"
 			return
 		}
 		switch x.DAG.Reason {
 		case "clock-boundary", "unresolved-async", "unresolved-join", "multiple-roots", "missing-root", "orphan":
-			x.DAG = engine.Compile(x.Record)
+			x.DAG = engine.CompileRevision(x.Record, 6)
+			x.Engine = "ttgs-6"
 		}
 	case "ttgs-5":
 		if x.DAG.ClockBoundary != nil {
@@ -292,7 +300,7 @@ func (a *App) datasetJob(ctx context.Context, j *Job, progress func(int, int)) e
 			return Artifact{}, err
 		}
 		r := engine.Normalize(x)
-		v := Artifact{r, engine.Compile(r)}
+		v := Artifact{Record: r, DAG: engine.Compile(r), Engine: Version}
 		return v, store.Write(filepath.Join(dir, "compiled", entry.ID+".json.gz"), v)
 	}
 	e = batch.Ordered(ctx, m.Entries, a.CompileWorkers, work, func(i int, entry tempo.Entry, v Artifact) {
@@ -320,6 +328,9 @@ func (a *App) datasetJob(ctx context.Context, j *Job, progress func(int, int)) e
 			}
 			if len(d.AlignedServers) > 0 {
 				index.CausalStats["aligned-rpc"]++
+			}
+			if len(d.ReconciledSpans) > 0 {
+				index.CausalStats["reconciled-sync"]++
 			}
 			if len(d.InferredJoins) > 0 {
 				index.CausalStats["inferred-join"]++
@@ -459,7 +470,7 @@ func (a *App) run(ctx context.Context, j Job, progress func(int, int)) error {
 				return Row{}, e
 			}
 			x.refreshResponseModel(Version)
-			row = analyze(x, rules, j.Scenario.StrictAsync)
+			row = analyze(x, rules, j.Scenario.StrictAsync, j.Scenario.BestEffort)
 			if entry.Weight > 0 {
 				row.Sample.W = entry.Weight
 				for k, rows := range row.Internal {
@@ -536,10 +547,10 @@ func (a *App) run(ctx context.Context, j Job, progress func(int, int)) error {
 	rep.ElapsedMS = time.Since(start).Milliseconds()
 	return store.Write(filepath.Join(a.dir(j.ID), "summary.json"), rep)
 }
-func analyze(x Artifact, rules map[engine.EdgeKey]engine.Match, strictAsync bool) Row {
+func analyze(x Artifact, rules map[engine.EdgeKey]engine.Match, strictAsync, bestEffort bool) Row {
 	r, d := x.Record, x.DAG
 	v := Row{
-		Reason:        d.ScenarioReasonWithOptions(r, rules, strictAsync),
+		Reason:        d.ScenarioReasonWithMode(r, rules, strictAsync, bestEffort),
 		PartialModel:  d.Partial(),
 		AsyncIsolated: len(d.AsyncBranches) > 0,
 	}

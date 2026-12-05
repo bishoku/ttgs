@@ -37,6 +37,7 @@ func (r *Rule) UnmarshalJSON(b []byte) error {
 		Direction               string
 		AdditionalRTTMS         *float64
 		Milliseconds            *float64 `json:"additional-rtt-ms"`
+		RTTMultiplier           float64
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
@@ -52,6 +53,9 @@ func (r *Rule) UnmarshalJSON(b []byte) error {
 	if ms == nil || !validMS(*ms) {
 		return fmt.Errorf("finite nonnegative additional RTT in milliseconds required")
 	}
+	if v.RTTMultiplier < 0 || v.RTTMultiplier > 100 {
+		return fmt.Errorf("RTT multiplier must be in [0,100]")
+	}
 	var e error
 	if r.Source, e = catalogRef(v.Source); e != nil {
 		return e
@@ -64,5 +68,6 @@ func (r *Rule) UnmarshalJSON(b []byte) error {
 	}
 	r.Direction = v.Direction
 	r.AdditionalRTTMS = *ms
+	r.RTTMultiplier = v.RTTMultiplier
 	return nil
 }

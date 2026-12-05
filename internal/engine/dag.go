@@ -18,13 +18,14 @@ type ClockBoundary struct {
 }
 
 type DAG struct {
-	AlignedServers map[string]int64 `json:",omitempty"`
-	Nodes          []Node
-	Response       int
-	Bounds         map[string]Interval
-	Observed       int64
-	Reason         string
-	ClockBoundary  *ClockBoundary `json:",omitempty"`
+	AlignedServers  map[string]int64 `json:",omitempty"`
+	ReconciledSpans map[string]int64 `json:",omitempty"`
+	Nodes           []Node
+	Response        int
+	Bounds          map[string]Interval
+	Observed        int64
+	Reason          string
+	ClockBoundary   *ClockBoundary `json:",omitempty"`
 	// These branches outlive the observed response. Timing cannot establish
 	// how much of each operation the caller waited for before responding.
 	Overrunning     []string          `json:",omitempty"`
@@ -117,6 +118,7 @@ func (d DAG) Replay(extra map[string]int64) Replay {
 type compiler struct {
 	d            DAG
 	r            Record
+	spans        map[string]Span
 	children     map[string][]Span
 	calls        map[string]Call
 	revision     int
@@ -126,14 +128,19 @@ type compiler struct {
 }
 
 func Compile(r Record) DAG {
-	return CompileRevision(r, 6)
+	return CompileRevision(r, 7)
 }
 
 // CompileRevision preserves the response model used by previously published runs.
 func CompileRevision(r Record, revision int) DAG {
+	spans := make(map[string]Span, len(r.Spans))
+	for id, sp := range r.Spans {
+		spans[id] = sp
+	}
 	c := compiler{
 		d:            DAG{Bounds: map[string]Interval{}},
 		r:            r,
+		spans:        spans,
 		children:     map[string][]Span{},
 		calls:        map[string]Call{},
 		revision:     revision,
@@ -151,26 +158,24 @@ func CompileRevision(r Record, revision int) DAG {
 		c.d.Reason = "orphan"
 		return c.d
 	}
-	for _, x := range r.Spans {
-		c.children[x.Parent] = append(c.children[x.Parent], x)
-	}
+	c.rebuildChildren()
 	// Parent pointers have at most one outgoing parent; color all components, including disconnected cycles.
 	color := map[string]int{}
-	for id := range r.Spans {
+	for id := range c.spans {
 		p := id
 		for p != "" && color[p] == 0 {
 			color[p] = 1
-			p = r.Spans[p].Parent
+			p = c.spans[p].Parent
 		}
 		if color[p] == 1 {
 			c.d.Reason = "cycle"
 			return c.d
 		}
-		for p = id; p != "" && color[p] == 1; p = r.Spans[p].Parent {
+		for p = id; p != "" && color[p] == 1; p = c.spans[p].Parent {
 			color[p] = 2
 		}
 	}
-	root, ok := r.Spans[r.Root]
+	root, ok := c.spans[r.Root]
 	if !ok {
 		c.d.Reason = "missing-root"
 		return c.d
@@ -188,6 +193,11 @@ func CompileRevision(r Record, revision int) DAG {
 			detachedSet[id] = true
 			c.recordAsyncBranch(id, "detached-root")
 		}
+	}
+	if revision >= 7 {
+		c.reconcileSyncSubtree(r.Root, r.Root)
+		c.rebuildChildren()
+		root = c.spans[r.Root]
 	}
 	last, e := c.span(root, nil)
 	if e != nil {
@@ -284,6 +294,180 @@ func (c *compiler) recordInferredJoin(id string) {
 	}
 }
 
+func (c *compiler) rebuildChildren() {
+	c.children = make(map[string][]Span, len(c.spans))
+	for _, x := range c.spans {
+		c.children[x.Parent] = append(c.children[x.Parent], x)
+	}
+	for k, list := range c.children {
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].Start == list[j].Start {
+				return list[i].ID < list[j].ID
+			}
+			return list[i].Start < list[j].Start
+		})
+		c.children[k] = list
+	}
+}
+
+func (c *compiler) recordReconciled(id string, delta int64) {
+	if c.d.ReconciledSpans == nil {
+		c.d.ReconciledSpans = map[string]int64{}
+	}
+	c.d.ReconciledSpans[id] = delta
+}
+
+func hasMessagingPrefix(op string) bool {
+	lower := strings.ToLower(strings.TrimSpace(op))
+	return strings.HasPrefix(lower, "publish ") || strings.HasPrefix(lower, "send ")
+}
+
+func (c *compiler) hasSyncRPCDescendant(id string) bool {
+	for _, ch := range c.children[id] {
+		if ch.Detached || ch.Kind == "CONSUMER" {
+			continue
+		}
+		if call, ok := c.calls[ch.ID]; ok && call.Type == "rpc" {
+			return true
+		}
+		if c.hasSyncRPCDescendant(ch.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *compiler) isAsyncProducer(parent, child Span) bool {
+	if child.Kind != "PRODUCER" || child.Join == "all" {
+		return false
+	}
+	if child.End > parent.End {
+		return true
+	}
+	return (child.Messaging != "" || hasMessagingPrefix(child.Op)) && !c.hasSyncRPCDescendant(child.ID)
+}
+
+func (c *compiler) windowFit(s Span, capDur int64) (int64, bool) {
+	var minCh, maxCh int64
+	has := false
+	for _, ch := range c.children[s.ID] {
+		if ch.Detached || ch.Kind == "CONSUMER" || c.isAsyncProducer(s, ch) || ch.Join == "all" {
+			continue
+		}
+		if !has {
+			minCh, maxCh = ch.Start, ch.End
+			has = true
+		} else {
+			minCh = min(minCh, ch.Start)
+			maxCh = max(maxCh, ch.End)
+		}
+	}
+	if !has {
+		return s.Start, true
+	}
+	if maxCh-minCh > capDur {
+		return 0, false
+	}
+	winStart := max(s.Start, min(minCh, s.End-capDur))
+	if winStart > minCh {
+		winStart = minCh
+	}
+	if winStart+capDur < maxCh {
+		winStart = maxCh - capDur
+	}
+	return winStart, true
+}
+
+func (c *compiler) reconcileSyncSubtree(id, serviceRootID string) {
+	p := c.spans[id]
+	childList := append([]Span{}, c.children[id]...)
+	for _, ch := range childList {
+		nextSvcRoot := serviceRootID
+		if ch.Service != p.Service {
+			nextSvcRoot = ch.ID
+		}
+		c.reconcileSyncSubtree(ch.ID, nextSvcRoot)
+	}
+
+	p = c.spans[id]
+	svcRoot := c.spans[serviceRootID]
+	svcDur := max(int64(1), svcRoot.End-svcRoot.Start)
+	rootTol := min(int64(5e6), max(int64(1e6), svcDur/50))
+	pDur := max(int64(1), p.End-p.Start)
+	syncTol := max(int64(15e6), pDur/4)
+
+	fgChildren := 0
+	for _, ch := range c.children[id] {
+		curr := c.spans[ch.ID]
+		if !curr.Detached && curr.Kind != "CONSUMER" && !c.isAsyncProducer(p, curr) {
+			fgChildren++
+		}
+	}
+
+	changed := false
+	for _, rawCh := range c.children[id] {
+		ch := c.spans[rawCh.ID]
+		if ch.Detached || ch.Kind == "CONSUMER" || c.isAsyncProducer(p, ch) || ch.Service != p.Service {
+			continue
+		}
+		early := max(int64(0), p.Start-ch.Start)
+		late := max(int64(0), ch.End-p.End)
+		if early == 0 && late == 0 {
+			continue
+		}
+		chDur := ch.End - ch.Start
+		if id == serviceRootID {
+			if early <= rootTol && late <= rootTol {
+				if chDur <= svcDur {
+					newStart := max(svcRoot.Start, min(ch.Start, svcRoot.End-chDur))
+					ch.Start, ch.End = newStart, newStart+chDur
+					c.spans[ch.ID] = ch
+					c.recordReconciled(ch.ID, early+late)
+				} else if winStart, ok := c.windowFit(ch, svcDur); ok {
+					ch.Start, ch.End = winStart, winStart+svcDur
+					c.spans[ch.ID] = ch
+					c.capped[ch.ID] = ch.End
+					c.recordReconciled(ch.ID, early+late)
+				}
+			}
+			continue
+		}
+
+		// Check if child fits inside this service's root boundary within rootTol.
+		if ch.Start < svcRoot.Start-rootTol || ch.End > svcRoot.End+rootTol {
+			continue
+		}
+		effTol := syncTol
+		if p.Kind == "INTERNAL" && fgChildren == 1 {
+			effTol = svcDur
+		}
+		if early > effTol || late > effTol {
+			continue
+		}
+		if ch.Start < svcRoot.Start || ch.End > svcRoot.End {
+			if chDur <= svcDur {
+				newStart := max(svcRoot.Start, min(ch.Start, svcRoot.End-chDur))
+				ch.Start, ch.End = newStart, newStart+chDur
+				c.spans[ch.ID] = ch
+			} else {
+				continue
+			}
+		}
+		if ch.Start < p.Start {
+			p.Start = ch.Start
+			changed = true
+		}
+		if ch.End > p.End {
+			p.End = ch.End
+			changed = true
+		}
+		c.recordReconciled(ch.ID, early+late)
+	}
+	if changed {
+		c.spans[id] = p
+	}
+}
+
 func (c *compiler) recordAlignment(id string, offset int64) {
 	if c.d.AlignedServers == nil {
 		c.d.AlignedServers = map[string]int64{}
@@ -305,16 +489,20 @@ func (c *compiler) canFitWithin(s Span, capDur int64) bool {
 }
 
 func (d DAG) ScenarioReason(r Record, rules map[EdgeKey]Match) string {
-	return d.ScenarioReasonWithOptions(r, rules, false)
+	return d.ScenarioReasonWithMode(r, rules, false, false)
 }
 
 func (d DAG) ScenarioReasonWithOptions(r Record, rules map[EdgeKey]Match, strictAsync bool) string {
+	return d.ScenarioReasonWithMode(r, rules, strictAsync, false)
+}
+
+func (d DAG) ScenarioReasonWithMode(r Record, rules map[EdgeKey]Match, strictAsync, bestEffort bool) string {
 	if d.Reason != "" {
 		return d.Reason
 	}
 	for _, call := range r.Calls {
 		if rules[Key(call)].NS > 0 {
-			if len(d.UncertainCalls) > 0 {
+			if !bestEffort && len(d.UncertainCalls) > 0 {
 				i := sort.SearchStrings(d.UncertainCalls, call.ID)
 				if i < len(d.UncertainCalls) && d.UncertainCalls[i] == call.ID {
 					return "uncertain-response-dependency"
@@ -350,7 +538,7 @@ func (c *compiler) span(x Span, pred []int) (int, error) {
 		}
 		return a.Start < b.Start
 	})
-	root := c.r.Spans[c.r.Root]
+	root := c.spans[c.r.Root]
 	xDur := x.End - x.Start
 	children := make([]Span, 0, len(candidates))
 	for _, s := range candidates {
@@ -361,13 +549,47 @@ func (c *compiler) span(x Span, pred []int) (int, error) {
 			c.recordAsyncBranch(s.ID, "async-consumer")
 			continue
 		}
+		if c.revision >= 7 && c.isAsyncProducer(x, s) {
+			c.recordAsyncBranch(s.ID, "async-producer")
+			continue
+		}
 		if c.revision < 6 && s.Service == x.Service && s.Service == root.Service && !strings.HasSuffix(s.Service, "/") &&
 			s.Start >= x.Start && s.Start < x.End && s.End > root.End && s.Join == "" {
 			c.d.Overrunning = append(c.d.Overrunning, s.ID)
 			c.recordUncertainCalls(s.ID)
 			continue
 		}
-		if c.revision >= 6 {
+		if c.revision >= 7 {
+			sDur := s.End - s.Start
+			if x.Service != s.Service && s.Kind != "CONSUMER" && s.Kind != "PRODUCER" && (s.Start < x.Start || s.End > x.End) {
+				if sDur <= xDur {
+					start := max(x.Start, min(s.Start, x.End-sDur))
+					c.recordAlignment(s.ID, start-s.Start)
+					s.Start, s.End = start, start+sDur
+				} else if (s.Kind == "SERVER" || (call.Paired && call.Server == s.ID)) && sDur-xDur <= max(int64(10e6), xDur/5) {
+					if winStart, ok := c.windowFit(s, xDur); ok {
+						c.recordAlignment(s.ID, x.Start-winStart)
+						sCopy := c.spans[s.ID]
+						sCopy.Start = winStart
+						c.spans[s.ID] = sCopy
+						c.capped[s.ID] = winStart + xDur
+						s.Start, s.End = x.Start, x.End
+					}
+				}
+			} else if x.Service == s.Service && (s.Start < x.Start || s.End > x.End) && sDur <= xDur &&
+				max(int64(0), x.Start-s.Start) <= 2e6 && max(int64(0), s.End-x.End) <= 2e6 {
+				start := max(x.Start, min(s.Start, x.End-sDur))
+				c.recordAlignment(s.ID, start-s.Start)
+				s.Start, s.End = start, start+sDur
+			}
+			if s.Kind != "SERVER" && !(call.Paired && call.Server == s.ID) && s.Start >= x.Start && s.Start < x.End && s.End > x.End && s.Join == "" {
+				if s.Service == x.Service && s.Service == root.Service && !strings.HasSuffix(s.Service, "/") && s.End > root.End {
+					c.d.Overrunning = append(c.d.Overrunning, s.ID)
+				}
+				c.recordAsyncBranch(s.ID, "overrunning-async")
+				continue
+			}
+		} else if c.revision >= 6 {
 			sDur := s.End - s.Start
 			if x.Service != s.Service && (s.Kind == "SERVER" || (call.Paired && call.Server == s.ID)) && (s.Start < x.Start || s.End > x.End) {
 				if sDur <= xDur {
@@ -450,7 +672,7 @@ func (c *compiler) span(x Span, pred []int) (int, error) {
 			if s.Start > a.Start {
 				spawn = c.node(x, "spawn-delay", s.Start-a.Start, []int{at}, "")
 			}
-			last, e := c.span(c.r.Spans[s.ID], []int{spawn})
+			last, e := c.span(c.spans[s.ID], []int{spawn})
 			if e != nil {
 				return 0, e
 			}

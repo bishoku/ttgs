@@ -43,7 +43,16 @@ export default function ScenarioEditor({
   const [mode, setMode] = useState("rules");
   const [rows, setRows] = useState(() =>
     defaultTarget
-      ? [{ kind: "target", source: "", target: defaultTarget, direction: "both", ms: "3" }]
+      ? [
+          {
+            kind: "target",
+            source: "",
+            target: defaultTarget,
+            direction: "both",
+            ms: "3",
+            mult: "1",
+          },
+        ]
       : [],
   );
   const [dcRTT, setDcRTT] = useState("3");
@@ -51,7 +60,7 @@ export default function ScenarioEditor({
   const [dcMoved, setDcMoved] = useState(() =>
     defaultTarget ? [defaultTarget] : [],
   );
-  const [strictAsync, setStrictAsync] = useState(false);
+  const [causalMode, setCausalMode] = useState("standard");
   const [json, setJson] = useState("");
   const [error, setError] = useState("");
 
@@ -82,6 +91,7 @@ export default function ScenarioEditor({
           target: pendingTarget,
           direction: "both",
           ms: "3",
+          mult: "1",
         },
       ];
     });
@@ -113,12 +123,18 @@ export default function ScenarioEditor({
     const rules = [];
     for (const row of rows) {
       const val = Number(row.ms);
+      const mult = Number(row.mult || 1);
+      if (!Number.isFinite(mult) || mult <= 0 || mult > 100) {
+        throw new Error("RTT çarpanı (0, 100] aralığında olmalıdır.");
+      }
+      const multField = Math.abs(mult - 1) > 1e-6 ? { RTTMultiplier: mult } : {};
       if (row.kind === "service") {
         if (!row.target) throw new Error("Servis seçimi gerekli.");
         rules.push({
           Service: row.target,
           Direction: row.direction || "both",
           AdditionalRTTMS: val,
+          ...multField,
         });
       } else if (row.kind === "pair") {
         if (!row.source || !row.target)
@@ -127,12 +143,14 @@ export default function ScenarioEditor({
           Source: row.source,
           Target: row.target,
           AdditionalRTTMS: val,
+          ...multField,
         });
       } else {
         if (!row.target) throw new Error("Hedef seçimi gerekli.");
         rules.push({
           Target: row.target,
           AdditionalRTTMS: val,
+          ...multField,
         });
       }
     }
@@ -143,16 +161,19 @@ export default function ScenarioEditor({
     };
     return {
       Name: rows
-        .map((row) =>
-          row.kind === "pair"
-            ? `${typedShort(row.source)}→${typedShort(row.target)} +${row.ms} ms`
+        .map((row) => {
+          const m = Number(row.mult || 1);
+          const mSuffix = Math.abs(m - 1) > 1e-6 ? ` ×${m}` : "";
+          return row.kind === "pair"
+            ? `${typedShort(row.source)}→${typedShort(row.target)} +${row.ms} ms${mSuffix}`
             : row.kind === "service"
-              ? `${typedShort(row.target)} (${dirLabel[row.direction] || "gelen+giden"}) +${row.ms} ms`
-              : `${typedShort(row.target)} +${row.ms} ms`,
-        )
+              ? `${typedShort(row.target)} (${dirLabel[row.direction] || "gelen+giden"}) +${row.ms} ms${mSuffix}`
+              : `${typedShort(row.target)} +${row.ms} ms${mSuffix}`;
+        })
         .join(", "),
       Rules: rules,
-      StrictAsync: strictAsync || undefined,
+      StrictAsync: causalMode === "strict" || undefined,
+      BestEffort: causalMode === "best_effort" || undefined,
     };
   }
 
@@ -172,7 +193,8 @@ export default function ScenarioEditor({
         : `${typedShort(dcMoved[0])} +${dcMoved.length - 1} diğer`;
     return {
       Name: `DC2 taşıma (${summary}, ${rtt} ms)`,
-      StrictAsync: strictAsync || undefined,
+      StrictAsync: causalMode === "strict" || undefined,
+      BestEffort: causalMode === "best_effort" || undefined,
       Network: {
         DefaultDC: "dc1",
         Before: {},
@@ -379,6 +401,17 @@ export default function ScenarioEditor({
                           onChange={(e) => updateRow(i, { ms: e.target.value })}
                         />
                       </label>
+                      <label className="mult-field" title="Sorgu başı network turu (örn. büyük JDBC fetch için 2×)">
+                        RTT çarpanı
+                        <input
+                          type="number"
+                          min="0.1"
+                          max="100"
+                          step="any"
+                          value={row.mult ?? "1"}
+                          onChange={(e) => updateRow(i, { mult: e.target.value })}
+                        />
+                      </label>
                       <button
                         type="button"
                         aria-label={short(row.target) + " hedefini kaldır"}
@@ -425,6 +458,7 @@ export default function ScenarioEditor({
                         defaultTarget,
                       direction: "both",
                       ms: "3",
+                      mult: "1",
                     },
                   ])
                 }
@@ -525,13 +559,21 @@ export default function ScenarioEditor({
           )}
 
           <label className="mode-toggle">
-            <input
-              type="checkbox"
-              checked={strictAsync}
-              onChange={(e) => setStrictAsync(e.target.checked)}
-            />
-            Katı async modu (yanıt sonrası/tüketici dallarına takılan istekleri
-            simülasyondan hariç tut)
+            Nedensellik ve belirsiz dal politikası
+            <select
+              value={causalMode}
+              onChange={(e) => setCausalMode(e.target.value)}
+            >
+              <option value="standard">
+                Standart (Senkron zarf kurtarma + Kafka/PRODUCER async izolasyonu)
+              </option>
+              <option value="best_effort">
+                Esnek / Best-Effort (Kısmi veya orphan belirsizliklerinde de bağlı yolu simüle et)
+              </option>
+              <option value="strict">
+                Katı (Async veya belirsiz dal hedefle eşleşirse isteği dışla)
+              </option>
+            </select>
           </label>
 
           {error && <p role="alert">{error}</p>}

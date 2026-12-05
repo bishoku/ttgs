@@ -258,9 +258,13 @@ func TestTTGS6AsyncConsumerAndSkewedFlushRecovery(t *testing.T) {
 		},
 	}
 	r := Normalize(tr)
+	d6 := CompileRevision(r, 6)
+	if d6.Reason != "" || len(d6.InferredJoins) != 1 || len(d6.AlignedServers) != 1 || d6.AsyncBranches["0000000000000007"] != "async-consumer" {
+		t.Fatalf("unexpected ttgs-6 compilation: reason=%q joins=%v aligned=%v async=%v", d6.Reason, d6.InferredJoins, d6.AlignedServers, d6.AsyncBranches)
+	}
 	d := Compile(r)
-	if d.Reason != "" || len(d.InferredJoins) != 1 || len(d.AlignedServers) != 1 || d.AsyncBranches["0000000000000007"] != "async-consumer" {
-		t.Fatalf("unexpected ttgs-6 compilation: reason=%q joins=%v aligned=%v async=%v", d.Reason, d.InferredJoins, d.AlignedServers, d.AsyncBranches)
+	if d.Reason != "" || len(d.AlignedServers) != 1 || d.AsyncBranches["0000000000000003"] != "async-producer" || len(d.AsyncCalls) != 1 {
+		t.Fatalf("unexpected ttgs-7 compilation: reason=%q joins=%v aligned=%v async=%v calls=%v", d.Reason, d.InferredJoins, d.AlignedServers, d.AsyncBranches, d.AsyncCalls)
 	}
 	rules := map[EdgeKey]Match{
 		{Source: "prod/shop/orders", Target: "db/prod/shop//orders-main", Type: "db"}: {Rule: 0, NS: 3e6},
@@ -275,5 +279,97 @@ func TestTTGS6AsyncConsumerAndSkewedFlushRecovery(t *testing.T) {
 	}
 	if reason := d.ScenarioReasonWithOptions(r, rules, true); reason != "uncertain-response-dependency" {
 		t.Fatalf("strictAsync should reject: %s", reason)
+	}
+}
+
+func TestTTGS7EnterpriseSpringHibernateKafkaRecovery(t *testing.T) {
+	base := fixture.Epoch * 1e9
+	tid := "000000000000000000000000000000bb"
+	tr := model.Trace{
+		Batches: []model.Batch{
+			{
+				Resource: model.Resource{Attributes: []model.Attr{
+					model.A("service.name", "retail-mobile"),
+					model.A("service.namespace", "retailmobile"),
+				}},
+				Scopes: []model.Scope{{Spans: []model.WireSpan{
+					// Root /mrt/login.json = 306 ms
+					{Trace: tid, ID: "0000000000000001", Name: "/mrt/login.json", Kind: "SPAN_KIND_SERVER", Start: base, End: base + 306e6, Attributes: []model.Attr{model.A("http.route", "/mrt/login.json")}},
+					// Synchronous Hibernate wrapper whose inner JDBC call ends +1.2ms after Hibernate wrapper closes.
+					{Trace: tid, ID: "0000000000000002", Parent: "0000000000000001", Name: "Session.saveOrUpdate com.example.UserDeviceEntity", Kind: "SPAN_KIND_INTERNAL", Start: base + 10e6, End: base + 40e6},
+					{Trace: tid, ID: "0000000000000003", Parent: "0000000000000002", Name: "SELECT", Kind: "SPAN_KIND_CLIENT", Start: base + 12e6, End: base + 41_200_000, Attributes: []model.Attr{model.A("db.system.name", "oracle"), model.A("db.namespace", "internet.world")}},
+					// Outbound POST to customer-service (returns via remote INTERNAL controller with -35ms clock skew)
+					{Trace: tid, ID: "0000000000000004", Parent: "0000000000000001", Name: "POST", Kind: "SPAN_KIND_CLIENT", Start: base + 50e6, End: base + 190e6, Attributes: []model.Attr{model.A("peer.service", "customer")}},
+					// Async Kafka publish calls (some overlapping foreground work, some close past wrapper)
+					{Trace: tid, ID: "0000000000000010", Parent: "0000000000000001", Name: "publish arch-uplift-reqresp-log", Kind: "SPAN_KIND_PRODUCER", Start: base + 45e6, End: base + 47e6, Attributes: []model.Attr{model.A("messaging.destination.name", "arch-uplift-reqresp-log")}},
+					{Trace: tid, ID: "0000000000000011", Parent: "0000000000000001", Name: "publish CustomerHistoryProd", Kind: "SPAN_KIND_PRODUCER", Start: base + 200e6, End: base + 320e6, Attributes: []model.Attr{model.A("messaging.system", "kafka"), model.A("messaging.destination.name", "CustomerHistoryProd")}},
+					// Another foreground DB call with redundant Datasource-Proxy wrapper around JDBC client span
+					{Trace: tid, ID: "0000000000000012", Parent: "0000000000000001", Name: "jdbc.pool", Kind: "SPAN_KIND_CLIENT", Start: base + 210e6, End: base + 250e6, Attributes: []model.Attr{model.A("db.system.name", "oracle"), model.A("db.namespace", "internet.world")}},
+					{Trace: tid, ID: "0000000000000013", Parent: "0000000000000012", Name: "db.operation", Kind: "SPAN_KIND_CLIENT", Start: base + 212e6, End: base + 248e6, Attributes: []model.Attr{model.A("db.system.name", "oracle"), model.A("db.namespace", "internet.world")}},
+				}}},
+			},
+			{
+				Resource: model.Resource{Attributes: []model.Attr{
+					model.A("service.name", "customer"),
+					model.A("service.namespace", "retailmobile"),
+				}},
+				Scopes: []model.Scope{{Spans: []model.WireSpan{
+					// Remote service entry instrumented as INTERNAL (-35ms skewed vs caller POST [50..190])
+					{Trace: tid, ID: "0000000000000005", Parent: "0000000000000004", Name: "CustomerController.getBaseCustomerByCustomerNumber", Kind: "SPAN_KIND_INTERNAL", Start: base + 15e6, End: base + 145e6},
+					// 1ms thin Hibernate wrapper enclosing a 30ms synchronous DB query!
+					{Trace: tid, ID: "0000000000000006", Parent: "0000000000000005", Name: "Criteria.list com.example.SalaryEntity", Kind: "SPAN_KIND_INTERNAL", Start: base + 25e6, End: base + 26e6},
+					{Trace: tid, ID: "0000000000000007", Parent: "0000000000000006", Name: "SELECT", Kind: "SPAN_KIND_CLIENT", Start: base + 25e6, End: base + 55e6, Attributes: []model.Attr{model.A("db.system.name", "oracle"), model.A("db.namespace", "internet.world")}},
+					// Local publish inside remote service
+					{Trace: tid, ID: "0000000000000014", Parent: "0000000000000005", Name: "publish arch-uplift-reqresp-log", Kind: "SPAN_KIND_PRODUCER", Start: base + 60e6, End: base + 65e6, Attributes: []model.Attr{model.A("messaging.destination", "arch-uplift-reqresp-log")}},
+				}}},
+			},
+		},
+	}
+
+	r := Normalize(tr)
+	if r.Quality["deduped-wrapper"] != 1 {
+		t.Fatalf("expected 1 deduped wrapper, got %+v", r.Quality)
+	}
+	d := Compile(r)
+	if d.Reason != "" {
+		t.Fatalf("expected clean compilation, got reason=%q", d.Reason)
+	}
+	if len(d.OmittedBranches) != 0 || len(d.UncertainCalls) != 0 {
+		t.Fatalf("expected zero omitted/uncertain sync branches, got omitted=%v uncertain=%v", d.OmittedBranches, d.UncertainCalls)
+	}
+	if len(d.ReconciledSpans) < 2 {
+		t.Fatalf("expected Session.saveOrUpdate and Criteria.list children reconciled, got %v", d.ReconciledSpans)
+	}
+	if d.AlignedServers["0000000000000005"] == 0 {
+		t.Fatalf("expected cross-service INTERNAL CustomerController to be clock-aligned, got %v", d.AlignedServers)
+	}
+	for _, pid := range []string{"0000000000000010", "0000000000000011", "0000000000000014"} {
+		if d.AsyncBranches[pid] != "async-producer" {
+			t.Fatalf("expected producer %s isolated as async-producer, got %v", pid, d.AsyncBranches)
+		}
+	}
+
+	// Simulate internet.world DB +3ms: should hit 3 synchronous DB queries (+9ms), skipping the async/wrapper spans.
+	dbTarget := "db//retailmobile//internet.world"
+	m := map[EdgeKey]*Edge{}
+	Catalog(m, r)
+	edges := Edges(m)
+	compiled, err := CompileRules(Scenario{Rules: []Rule{{Target: dbTarget, AdditionalRTTMS: 3}}}, edges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := Simulate(r, d, compiled)
+	if o.Baseline.NS != 306e6 || o.Simulated.NS != 315e6 || o.Hits[0] != 3 {
+		t.Fatalf("expected 306ms -> 315ms (+9ms across 3 physical DB queries), got %d -> %d hits=%v", o.Baseline.NS, o.Simulated.NS, o.Hits)
+	}
+
+	// Simulate RTTMultiplier=2 for multi-roundtrip DB cursor fetches (+18ms).
+	compiledMult, err := CompileRules(Scenario{Rules: []Rule{{Target: dbTarget, AdditionalRTTMS: 3, RTTMultiplier: 2}}}, edges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oMult := Simulate(r, d, compiledMult)
+	if oMult.Simulated.NS != 324e6 {
+		t.Fatalf("expected 306ms -> 324ms (+18ms with 2x multiplier), got %d", oMult.Simulated.NS)
 	}
 }
