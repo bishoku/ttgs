@@ -324,6 +324,20 @@ func Normalize(t model.Trace) Record {
 			c.Target = s[0].Service
 			c.Paired = true
 			c.Failed = c.Failed || s[0].Failed
+		} else if len(s) == 0 {
+			var cross []Span
+			for _, cid := range childrenMap[id] {
+				ch := r.Spans[cid]
+				if ch.Service != x.Service && ch.Kind != "CONSUMER" && ch.Kind != "PRODUCER" {
+					cross = append(cross, ch)
+				}
+			}
+			if len(cross) == 1 {
+				c.Server = cross[0].ID
+				c.Target = cross[0].Service
+				c.Paired = true
+				c.Failed = c.Failed || cross[0].Failed
+			}
 		} else if len(s) > 1 {
 			sortedS := append([]Span{}, s...)
 			sort.Slice(sortedS, func(i, j int) bool {

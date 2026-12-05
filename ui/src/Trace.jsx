@@ -143,6 +143,7 @@ export default function Trace({ data, onClose }) {
   const alignedCount = Object.keys(alignedMap).length;
   const reconciledMap = d.ReconciledSpans || {};
   const reconciledCount = Object.keys(reconciledMap).length;
+  const reattachedCount = Object.keys(d.ReattachedOrphans || {}).length;
   const asyncEntries = Object.entries(d.AsyncBranches || {});
   const omittedEntries = Object.entries(d.OmittedBranches || {});
   const inferredJoinSet = useMemo(
@@ -484,6 +485,14 @@ export default function Trace({ data, onClose }) {
           <div className="badge-row">
             {d.RecoveredRoot && (
               <span className="badge status-beneficial">Kurtarılan kök</span>
+            )}
+            {reattachedCount > 0 && (
+              <span
+                className="badge status-recommended"
+                title="Üst span’ı eksik olan ön-plan servis alt ağaçları zaman/hedef eşleşmesiyle isteğe yeniden bağlandı"
+              >
+                Yeniden bağlanan yetim ({reattachedCount})
+              </span>
             )}
             {d.CollapsedInternal > 0 && (
               <span

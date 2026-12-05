@@ -18,9 +18,10 @@ type ClockBoundary struct {
 }
 
 type DAG struct {
-	AlignedServers    map[string]int64 `json:",omitempty"`
-	ReconciledSpans   map[string]int64 `json:",omitempty"`
-	CollapsedInternal int              `json:",omitempty"`
+	AlignedServers    map[string]int64  `json:",omitempty"`
+	ReconciledSpans   map[string]int64  `json:",omitempty"`
+	ReattachedOrphans map[string]string `json:",omitempty"`
+	CollapsedInternal int               `json:",omitempty"`
 	Nodes             []Node
 	Response        int
 	Bounds          map[string]Interval
@@ -129,7 +130,7 @@ type compiler struct {
 }
 
 func Compile(r Record) DAG {
-	return CompileRevision(r, 8)
+	return CompileRevision(r, 9)
 }
 
 // CompileRevision preserves the response model used by previously published runs.
@@ -195,6 +196,11 @@ func CompileRevision(r Record, revision int) DAG {
 			c.recordAsyncBranch(id, "detached-root")
 		}
 	}
+	if revision >= 9 {
+		c.reattachOrphans(r.Root, detachedSet)
+		c.rebuildChildren()
+		root = c.spans[r.Root]
+	}
 	if revision >= 8 {
 		c.collapseInternalSpans(r.Root)
 		c.rebuildChildren()
@@ -228,7 +234,7 @@ func CompileRevision(r Record, revision int) DAG {
 			return c.d
 		}
 		for id, span := range r.Spans {
-			if id == r.Root || detachedSet[id] {
+			if id == r.Root || detachedSet[id] || c.d.ReattachedOrphans[id] != "" {
 				continue
 			}
 			if _, ok := r.Spans[span.Parent]; span.Parent != "" && !ok {
@@ -441,6 +447,140 @@ func (c *compiler) overlapsForegroundExternalSibling(parent, s, svcRoot Span, ro
 	return false
 }
 
+func (c *compiler) recordReattachedOrphan(orphanID, parentID string) {
+	if c.d.ReattachedOrphans == nil {
+		c.d.ReattachedOrphans = map[string]string{}
+	}
+	c.d.ReattachedOrphans[orphanID] = parentID
+}
+
+func (c *compiler) reattachOrphans(rootID string, detachedSet map[string]bool) {
+	root, ok := c.spans[rootID]
+	if !ok {
+		return
+	}
+	rootDur := max(int64(1), root.End-root.Start)
+	rootTol := max(int64(15e6), rootDur/10)
+
+	connected := map[string]bool{}
+	var markConnected func(id string)
+	markConnected = func(id string) {
+		if connected[id] {
+			return
+		}
+		connected[id] = true
+		for _, ch := range c.children[id] {
+			markConnected(ch.ID)
+		}
+	}
+	markConnected(rootID)
+
+	var orphans []Span
+	for id, sp := range c.spans {
+		if id == rootID || connected[id] || detachedSet[id] || sp.Detached || sp.Kind == "CONSUMER" {
+			continue
+		}
+		if sp.Parent != "" {
+			if _, exists := c.spans[sp.Parent]; !exists {
+				orphans = append(orphans, sp)
+			}
+		}
+	}
+	if len(orphans) == 0 {
+		return
+	}
+	sort.Slice(orphans, func(i, j int) bool {
+		if orphans[i].Start == orphans[j].Start {
+			return orphans[i].ID < orphans[j].ID
+		}
+		return orphans[i].Start < orphans[j].Start
+	})
+
+	usedClient := map[string]bool{}
+	for _, o := range orphans {
+		if connected[o.ID] {
+			continue
+		}
+		oDur := o.End - o.Start
+		// Priority 1: match orphan to an unpaired connected RPC CLIENT on a different service.
+		bestClient := ""
+		bestScore := int64(1<<62 - 1)
+		bestExact := false
+		for cid, call := range c.calls {
+			if call.Type != "rpc" || call.Paired || usedClient[cid] || !connected[cid] {
+				continue
+			}
+			cl, exists := c.spans[cid]
+			if !exists || cl.Service == o.Service {
+				continue
+			}
+			clDur := cl.End - cl.Start
+			tol := max(int64(20e6), clDur/4)
+			if oDur > clDur+tol {
+				continue
+			}
+			exact := call.Target == o.Service || (shortPeerLabel(call.Target) != "" && shortPeerLabel(call.Target) == shortPeerLabel(o.Service))
+			// Require either service match (cross-host clock skew may shift Start/End)
+			// or time containment within client window + tol.
+			timeFits := o.Start >= cl.Start-tol && o.End <= cl.End+tol
+			if !exact && !timeFits {
+				continue
+			}
+			score := clDur
+			if exact && !bestExact {
+				bestExact = true
+				bestScore = score
+				bestClient = cid
+			} else if exact == bestExact && (score < bestScore || (score == bestScore && cid < bestClient)) {
+				bestScore = score
+				bestClient = cid
+			}
+		}
+		if bestClient != "" {
+			o.Parent = bestClient
+			c.spans[o.ID] = o
+			usedClient[bestClient] = true
+			call := c.calls[bestClient]
+			call.Paired = true
+			call.Server = o.ID
+			call.Target = o.Service
+			c.calls[bestClient] = call
+			// Avoid double-charging the synthetic orphan-server call when paired to CLIENT.
+			delete(c.calls, o.ID)
+			c.recordReattachedOrphan(o.ID, bestClient)
+			markConnected(o.ID)
+			continue
+		}
+
+		// Priority 2: foreground orphan SERVER whose execution falls within the root request window.
+		if o.Kind == "SERVER" && oDur <= rootDur && o.Start >= root.Start-rootTol && o.End <= root.End+rootTol {
+			bestParent := rootID
+			bestDur := rootDur
+			for cid := range connected {
+				cand := c.spans[cid]
+				if cand.Detached || cand.Kind == "CONSUMER" || cand.Kind == "PRODUCER" || cand.DB != "" {
+					continue
+				}
+				if call, isCall := c.calls[cid]; isCall && call.Type == "db" {
+					continue
+				}
+				cDur := cand.End - cand.Start
+				if cDur < oDur || cDur >= bestDur {
+					continue
+				}
+				if o.Start >= cand.Start-rootTol && o.End <= cand.End+rootTol {
+					bestDur = cDur
+					bestParent = cid
+				}
+			}
+			o.Parent = bestParent
+			c.spans[o.ID] = o
+			c.recordReattachedOrphan(o.ID, bestParent)
+			markConnected(o.ID)
+		}
+	}
+}
+
 func isInternalKind(k string) bool {
 	return k == "INTERNAL" || k == "" || k == "0" || k == "UNSPECIFIED"
 }
@@ -468,6 +608,10 @@ func (c *compiler) collapseInternalSpans(rootID string) {
 		// 3. Detached, explicit join, call-bearing, or overrunning async (s.End > svcRoot.End + rootTol)
 		// 4. Multi-call parallel fork branch (overlaps foreground external sibling AND >=2 sequential calls)
 		_, isCall := c.calls[id]
+		postFlush := c.revision >= 9 &&
+			s.End > svcRoot.End+rootTol &&
+			s.Start <= svcRoot.Start+svcDur/4 &&
+			s.End <= svcRoot.End+max(int64(15e6), svcDur/10)
 		if id != rootID &&
 			(isInternalKind(s.Kind) || s.Wrapper) &&
 			!isCall &&
@@ -475,8 +619,8 @@ func (c *compiler) collapseInternalSpans(rootID string) {
 			parent.Service == s.Service &&
 			!s.Detached &&
 			s.Join == "" &&
-			s.End <= svcRoot.End+rootTol &&
-			!(c.overlapsForegroundExternalSibling(parent, s, svcRoot, rootTol) && c.hasSequentialForegroundCalls(id, svcRoot, rootTol)) {
+			(s.End <= svcRoot.End+rootTol || postFlush) &&
+			(postFlush || !(c.overlapsForegroundExternalSibling(parent, s, svcRoot, rootTol) && c.hasSequentialForegroundCalls(id, svcRoot, rootTol))) {
 			collapsed[id] = true
 		}
 
@@ -726,12 +870,21 @@ func (c *compiler) span(x Span, pred []int) (int, error) {
 		}
 		if c.revision >= 7 {
 			sDur := s.End - s.Start
+			crossCapTol := max(int64(10e6), xDur/5)
+			if c.revision >= 9 {
+				crossCapTol = max(int64(20e6), xDur/4)
+			}
+			_, childIsCall := c.calls[s.ID]
+			sameTol := int64(2e6)
+			if c.revision >= 9 && childIsCall {
+				sameTol = max(int64(15e6), xDur/10)
+			}
 			if x.Service != s.Service && s.Kind != "CONSUMER" && s.Kind != "PRODUCER" && (s.Start < x.Start || s.End > x.End) {
 				if sDur <= xDur {
 					start := max(x.Start, min(s.Start, x.End-sDur))
 					c.recordAlignment(s.ID, start-s.Start)
 					s.Start, s.End = start, start+sDur
-				} else if (s.Kind == "SERVER" || (call.Paired && call.Server == s.ID)) && sDur-xDur <= max(int64(10e6), xDur/5) {
+				} else if (s.Kind == "SERVER" || (call.Paired && call.Server == s.ID)) && sDur-xDur <= crossCapTol {
 					if winStart, ok := c.windowFit(s, xDur); ok {
 						c.recordAlignment(s.ID, x.Start-winStart)
 						sCopy := c.spans[s.ID]
@@ -741,11 +894,22 @@ func (c *compiler) span(x Span, pred []int) (int, error) {
 						s.Start, s.End = x.Start, x.End
 					}
 				}
-			} else if x.Service == s.Service && (s.Start < x.Start || s.End > x.End) && sDur <= xDur &&
-				max(int64(0), x.Start-s.Start) <= 2e6 && max(int64(0), s.End-x.End) <= 2e6 {
-				start := max(x.Start, min(s.Start, x.End-sDur))
-				c.recordAlignment(s.ID, start-s.Start)
-				s.Start, s.End = start, start+sDur
+			} else if x.Service == s.Service && (s.Start < x.Start || s.End > x.End) &&
+				max(int64(0), x.Start-s.Start) <= sameTol && max(int64(0), s.End-x.End) <= sameTol {
+				if sDur <= xDur {
+					start := max(x.Start, min(s.Start, x.End-sDur))
+					c.recordAlignment(s.ID, start-s.Start)
+					s.Start, s.End = start, start+sDur
+				} else if c.revision >= 9 && childIsCall && sDur-xDur <= sameTol {
+					if winStart, ok := c.windowFit(s, xDur); ok {
+						c.recordAlignment(s.ID, x.Start-winStart)
+						sCopy := c.spans[s.ID]
+						sCopy.Start = winStart
+						c.spans[s.ID] = sCopy
+						c.capped[s.ID] = winStart + xDur
+						s.Start, s.End = x.Start, x.End
+					}
+				}
 			}
 			if s.Kind != "SERVER" && !(call.Paired && call.Server == s.ID) && s.Start >= x.Start && s.Start < x.End && s.End > x.End && s.Join == "" {
 				if s.Service == x.Service && s.Service == root.Service && !strings.HasSuffix(s.Service, "/") && s.End > root.End {

@@ -538,3 +538,101 @@ func TestTTGS8SmartInternalSpanCollapse(t *testing.T) {
 		}
 	})
 }
+
+func TestTTGS9OrphanReattachmentAndEnterpriseResilience(t *testing.T) {
+	base := fixture.Epoch * 1e9
+	tid := "000000000000000000000000000000d9"
+
+	tr := model.Trace{
+		Batches: []model.Batch{
+			{
+				Resource: model.Resource{Attributes: []model.Attr{
+					model.A("service.name", "retail-mobile"),
+					model.A("service.namespace", "retailmobile"),
+				}},
+				Scopes: []model.Scope{{Spans: []model.WireSpan{
+					// Root SERVER [0, 300]
+					{Trace: tid, ID: "0000000000000001", Name: "/mrt/dashboard", Kind: "SPAN_KIND_SERVER", Start: base, End: base + 300e6, Attributes: []model.Attr{model.A("http.route", "/mrt/dashboard")}},
+					// Post-flush Spring Filter INTERNAL [2, 310] (+10ms after SERVER flush, wraps foreground calls)
+					{Trace: tid, ID: "0000000000000002", Parent: "0000000000000001", Name: "SpringSecurityFilter", Kind: "SPAN_KIND_INTERNAL", Start: base + 2e6, End: base + 310e6},
+					// Outbound POST to IP 10.32.44.30 [20, 120] whose downstream rating SERVER lost its parentSpanId
+					{Trace: tid, ID: "0000000000000003", Parent: "0000000000000002", Name: "POST", Kind: "SPAN_KIND_CLIENT", Start: base + 20e6, End: base + 120e6, Attributes: []model.Attr{model.A("server.address", "10.32.44.30")}},
+					// Outbound POST to besprod [240, 305] with +5ms timer jitter past root end (300ms)
+					{Trace: tid, ID: "0000000000000004", Parent: "0000000000000002", Name: "POST", Kind: "SPAN_KIND_CLIENT", Start: base + 240e6, End: base + 305e6, Attributes: []model.Attr{model.A("peer.service", "besprod")}},
+				}}},
+			},
+			{
+				Resource: model.Resource{Attributes: []model.Attr{
+					model.A("service.name", "rating"),
+					model.A("service.namespace", "retailmobile"),
+				}},
+				Scopes: []model.Scope{{Spans: []model.WireSpan{
+					// Orphan SERVER /v1/rating/approved-rating [25, 115] (missing intermediate gateway span ffffffffffffffff)
+					// Matches unpaired CLIENT 0000000000000003 [20, 120]!
+					{Trace: tid, ID: "0000000000000010", Parent: "ffffffffffffffff", Name: "/v1/rating/approved-rating", Kind: "SPAN_KIND_SERVER", Start: base + 25e6, End: base + 115e6, Attributes: []model.Attr{model.A("http.route", "/v1/rating/approved-rating")}},
+					{Trace: tid, ID: "0000000000000011", Parent: "0000000000000010", Name: "SELECT", Kind: "SPAN_KIND_CLIENT", Start: base + 35e6, End: base + 95e6, Attributes: []model.Attr{model.A("db.system.name", "oracle"), model.A("db.namespace", "rating-db")}},
+				}}},
+			},
+			{
+				Resource: model.Resource{Attributes: []model.Attr{
+					model.A("service.name", "portfolio"),
+					model.A("service.namespace", "retailmobile"),
+				}},
+				Scopes: []model.Scope{{Spans: []model.WireSpan{
+					// Orphan SERVER /portfolio/assets [140, 220] with NO matching CLIENT span at all (uninstrumented proxy)
+					{Trace: tid, ID: "0000000000000020", Parent: "eeeeeeeeeeeeeeee", Name: "/portfolio/assets", Kind: "SPAN_KIND_SERVER", Start: base + 140e6, End: base + 220e6, Attributes: []model.Attr{model.A("http.route", "/portfolio/assets")}},
+					{Trace: tid, ID: "0000000000000021", Parent: "0000000000000020", Name: "SELECT", Kind: "SPAN_KIND_CLIENT", Start: base + 150e6, End: base + 200e6, Attributes: []model.Attr{model.A("db.system.name", "oracle"), model.A("db.namespace", "portfolio-db")}},
+				}}},
+			},
+		},
+	}
+
+	r := Normalize(tr)
+	d := Compile(r)
+	if d.Reason != "" {
+		t.Fatalf("expected clean ttgs-9 compilation, got reason=%q", d.Reason)
+	}
+	if len(d.OmittedBranches) != 0 || len(d.UncertainCalls) != 0 {
+		t.Fatalf("expected zero omitted/uncertain branches, got omitted=%v uncertain=%v", d.OmittedBranches, d.UncertainCalls)
+	}
+	if d.ReattachedOrphans["0000000000000010"] != "0000000000000003" {
+		t.Fatalf("expected /v1/rating/approved-rating paired to CLIENT 0000000000000003, got %v", d.ReattachedOrphans)
+	}
+	if d.ReattachedOrphans["0000000000000020"] == "" {
+		t.Fatalf("expected /portfolio/assets re-attached into foreground, got %v", d.ReattachedOrphans)
+	}
+
+	m := map[EdgeKey]*Edge{}
+	Catalog(m, r)
+	edges := Edges(m)
+
+	// 1) +5ms on portfolio-db (inside orphan /portfolio/assets) -> must add +5ms (300ms -> 305ms), NOT +0ms!
+	rPort, err := CompileRules(Scenario{Rules: []Rule{{Target: "db//retailmobile//portfolio-db", AdditionalRTTMS: 5}}}, edges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oPort := Simulate(r, d, rPort)
+	if oPort.Baseline.NS != 300e6 || oPort.Simulated.NS != 305e6 || oPort.Hits[0] != 1 {
+		t.Fatalf("portfolio-db: expected 300ms -> 305ms (hits=1), got %d -> %d hits=%v", oPort.Baseline.NS, oPort.Simulated.NS, oPort.Hits)
+	}
+
+	// 2) +4ms on rating-db (inside orphan /v1/rating/approved-rating paired to CLIENT) -> must add +4ms!
+	rRat, err := CompileRules(Scenario{Rules: []Rule{{Target: "db//retailmobile//rating-db", AdditionalRTTMS: 4}}}, edges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oRat := Simulate(r, d, rRat)
+	if oRat.Baseline.NS != 300e6 || oRat.Simulated.NS != 304e6 || oRat.Hits[0] != 1 {
+		t.Fatalf("rating-db: expected 300ms -> 304ms (hits=1), got %d -> %d hits=%v asyncHits=%v async=%v rRat=%v calls=%+v", oRat.Baseline.NS, oRat.Simulated.NS, oRat.Hits, oRat.AsyncHits, d.AsyncBranches, rRat, r.Calls)
+	}
+
+	// 3) +6ms on besprod (same-service CLIENT with +5ms post-root jitter) -> must add +6ms!
+	rBes, err := CompileRules(Scenario{Rules: []Rule{{Target: "/retailmobile/besprod", AdditionalRTTMS: 6}}}, edges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oBes := Simulate(r, d, rBes)
+	if oBes.Baseline.NS != 300e6 || oBes.Simulated.NS != 306e6 || oBes.Hits[0] != 1 {
+		t.Fatalf("besprod: expected 300ms -> 306ms (hits=1), got %d -> %d hits=%v", oBes.Baseline.NS, oBes.Simulated.NS, oBes.Hits)
+	}
+}
