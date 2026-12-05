@@ -636,3 +636,59 @@ func TestTTGS9OrphanReattachmentAndEnterpriseResilience(t *testing.T) {
 		t.Fatalf("besprod: expected 300ms -> 306ms (hits=1), got %d -> %d hits=%v", oBes.Baseline.NS, oBes.Simulated.NS, oBes.Hits)
 	}
 }
+
+func TestTTGS9BrokenOverlappingWrapperAndSameServiceServer(t *testing.T) {
+	base := fixture.Epoch * 1e9
+	tid := "000000000000000000000000000000da"
+	tr := model.Trace{
+		Batches: []model.Batch{
+			{
+				Resource: model.Resource{Attributes: []model.Attr{
+					model.A("service.name", "cnl-application"),
+					model.A("service.namespace", "cnl"),
+				}},
+				Scopes: []model.Scope{{Spans: []model.WireSpan{
+					{Trace: tid, ID: "0000000000000001", Name: "/application/inquiry/application-limits", Kind: "SPAN_KIND_SERVER", Start: base, End: base + 41e6, Attributes: []model.Attr{model.A("http.route", "/application/inquiry/application-limits")}},
+					// First DB call directly under root [1, 2]
+					{Trace: tid, ID: "0000000000000002", Parent: "0000000000000001", Name: "SELECT", Kind: "SPAN_KIND_CLIENT", Start: base + 1e6, End: base + 2e6, Attributes: []model.Attr{model.A("db.system.name", "oracle"), model.A("db.namespace", "bkuservice")}},
+					// Outer enclosing INTERNAL wrapper [0.5, 40] overlapping DB #1 with broken nested same-service SERVER [2.5, 10]
+					{Trace: tid, ID: "0000000000000003", Parent: "0000000000000001", Name: "ApplicationLimitsController", Kind: "SPAN_KIND_INTERNAL", Start: base + 500_000, End: base + 40e6},
+					{Trace: tid, ID: "0000000000000004", Parent: "0000000000000003", Name: "inner-servlet", Kind: "SPAN_KIND_SERVER", Start: base + 2_500_000, End: base + 10e6},
+					// Two overlapping DB calls (#2 [3, 12] exceeds inner-servlet end 10ms, #3 [3, 9])
+					{Trace: tid, ID: "0000000000000005", Parent: "0000000000000004", Name: "SELECT", Kind: "SPAN_KIND_CLIENT", Start: base + 3e6, End: base + 12e6, Attributes: []model.Attr{model.A("db.system.name", "oracle"), model.A("db.namespace", "bkuservice")}},
+					{Trace: tid, ID: "0000000000000006", Parent: "0000000000000004", Name: "SELECT", Kind: "SPAN_KIND_CLIENT", Start: base + 3e6, End: base + 9e6, Attributes: []model.Attr{model.A("db.system.name", "oracle"), model.A("db.namespace", "bkuservice")}},
+					// Downstream RPC to cnl-limit [14, 26]
+					{Trace: tid, ID: "0000000000000007", Parent: "0000000000000003", Name: "POST", Kind: "SPAN_KIND_CLIENT", Start: base + 14e6, End: base + 26e6, Attributes: []model.Attr{model.A("peer.service", "cnl-limit")}},
+				}}},
+			},
+			{
+				Resource: model.Resource{Attributes: []model.Attr{
+					model.A("service.name", "cnl-limit"),
+					model.A("service.namespace", "cnl"),
+				}},
+				Scopes: []model.Scope{{Spans: []model.WireSpan{
+					{Trace: tid, ID: "0000000000000008", Parent: "0000000000000007", Name: "/limits/inquiry", Kind: "SPAN_KIND_SERVER", Start: base + 15e6, End: base + 25e6, Attributes: []model.Attr{model.A("http.route", "/limits/inquiry")}},
+					{Trace: tid, ID: "0000000000000009", Parent: "0000000000000008", Name: "SELECT", Kind: "SPAN_KIND_CLIENT", Start: base + 16e6, End: base + 20e6, Attributes: []model.Attr{model.A("db.system.name", "oracle"), model.A("db.namespace", "bkuservice")}},
+					{Trace: tid, ID: "0000000000000010", Parent: "0000000000000008", Name: "SELECT", Kind: "SPAN_KIND_CLIENT", Start: base + 21e6, End: base + 24e6, Attributes: []model.Attr{model.A("db.system.name", "oracle"), model.A("db.namespace", "bkuservice")}},
+				}}},
+			},
+		},
+	}
+
+	r := Normalize(tr)
+	d := Compile(r)
+	if d.Reason != "" || len(d.OmittedBranches) != 0 {
+		t.Fatalf("expected clean compilation with zero omitted branches, got reason=%q omitted=%v", d.Reason, d.OmittedBranches)
+	}
+	m := map[EdgeKey]*Edge{}
+	Catalog(m, r)
+	rules, err := CompileRules(Scenario{Rules: []Rule{{Target: "db//cnl//bkuservice", AdditionalRTTMS: 1}}}, Edges(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := Simulate(r, d, rules)
+	// #1 (+1) + max(#2 (+1), #3 (+1)) + #4 (+1) + #5 (+1) = +4ms (41ms -> 45ms), hits=5
+	if o.Baseline.NS != 41e6 || o.Simulated.NS != 45e6 || o.Hits[0] != 5 {
+		t.Fatalf("expected 41ms -> 45ms (+4ms across 5 DB calls), got %d -> %d hits=%v", o.Baseline.NS, o.Simulated.NS, o.Hits)
+	}
+}

@@ -432,7 +432,27 @@ func (c *compiler) hasSequentialForegroundCalls(id string, svcRoot Span, rootTol
 	return false
 }
 
+func (c *compiler) isWellBoundedInternal(parent, s Span) bool {
+	if s.Start < parent.Start || s.End > parent.End {
+		return false
+	}
+	for _, ch := range c.children[s.ID] {
+		if ch.Detached || ch.Kind == "CONSUMER" || c.isAsyncProducer(s, ch) {
+			continue
+		}
+		if ch.Service == s.Service && (ch.Start < s.Start || ch.End > s.End) {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *compiler) overlapsForegroundExternalSibling(parent, s, svcRoot Span, rootTol int64) bool {
+	svcDur := max(int64(1), svcRoot.End-svcRoot.Start)
+	// An outer request-wide container/filter (>= 85% of service duration) is not a parallel fork branch.
+	if c.revision >= 9 && (s.End-s.Start)*100 >= svcDur*85 {
+		return false
+	}
 	for _, sib := range c.children[parent.ID] {
 		if sib.ID == s.ID || sib.Detached || sib.Kind == "CONSUMER" || c.isAsyncProducer(parent, sib) {
 			continue
@@ -612,15 +632,20 @@ func (c *compiler) collapseInternalSpans(rootID string) {
 			s.End > svcRoot.End+rootTol &&
 			s.Start <= svcRoot.Start+svcDur/4 &&
 			s.End <= svcRoot.End+max(int64(15e6), svcDur/10)
+		sameSvcServerWrapper := c.revision >= 9 && s.Kind == "SERVER" && hasParent && parent.Service == s.Service
+		preserveFork := !postFlush &&
+			c.overlapsForegroundExternalSibling(parent, s, svcRoot, rootTol) &&
+			c.hasSequentialForegroundCalls(id, svcRoot, rootTol) &&
+			(c.revision < 9 || c.isWellBoundedInternal(parent, s))
 		if id != rootID &&
-			(isInternalKind(s.Kind) || s.Wrapper) &&
+			(isInternalKind(s.Kind) || s.Wrapper || sameSvcServerWrapper) &&
 			!isCall &&
 			hasParent &&
 			parent.Service == s.Service &&
 			!s.Detached &&
 			s.Join == "" &&
 			(s.End <= svcRoot.End+rootTol || postFlush) &&
-			(postFlush || !(c.overlapsForegroundExternalSibling(parent, s, svcRoot, rootTol) && c.hasSequentialForegroundCalls(id, svcRoot, rootTol))) {
+			!preserveFork {
 			collapsed[id] = true
 		}
 

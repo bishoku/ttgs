@@ -864,6 +864,11 @@ export default function Trace({ data, onClose }) {
             row.isAligned !== undefined
               ? row.isAligned
               : alignedMap[s.ID] !== undefined;
+          const isUnmodeled =
+            d.Reason === "" &&
+            !isAsync &&
+            !Object.hasOwn(d.Bounds || {}, s.ID) &&
+            !(row.pairedServer && Object.hasOwn(d.Bounds || {}, row.pairedServer.ID));
           const hasSkew = earlyNS > 0 || lateNS > 0;
           return (
             <button
@@ -895,6 +900,14 @@ export default function Trace({ data, onClose }) {
                 )}
                 {isAsync && (
                   <small className="badge status-neutral">Async</small>
+                )}
+                {isUnmodeled && (
+                  <small
+                    className="badge state-failed"
+                    title="Bu çağrı saat/ebeveyn uyuşmazlığı nedeniyle yanıt DAG’ı dışında kaldı"
+                  >
+                    Model dışı
+                  </small>
                 )}
                 {!isServiceDb && earlyNS > 0 && (
                   <small className="badge state-failed">

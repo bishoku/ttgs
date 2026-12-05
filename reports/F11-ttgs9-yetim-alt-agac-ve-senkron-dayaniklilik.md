@@ -19,7 +19,8 @@ Gerçek kurumsal mikroservis/OpenShift trace’lerinde `+0 ms` (etkisiz simülas
      - **Öncelik 1**: Yetim span’ı farklı servisteki eşleşmemiş bir RPC `CLIENT` çağrısıyla (servis adı veya zaman kapsama eşleşmesiyle) eşleştirir, `c.calls` kaydını günceller ve çift ücretlemeyi önler.
      - **Öncelik 2**: Eşleşen `CLIENT` yoksa ama yetim span ön-plan `SERVER` ise ve `[Start, End]` aralığı kök isteğin penceresi içine düşüyorsa, en dar kapsayan bağlı ön-plan span’a (veya köke) yeniden bağlar.
      - Yeniden bağlanan yetimler `OmittedBranches` / `UncertainCalls` listesine eklenmez.
-   - `collapseInternalSpans`: Kök başında başlayıp yanıt sonrası `max(15ms, svcDur/10)` içinde kapanan `postFlush` sarmalayıcı `INTERNAL` span’ları (ör. Spring `Filter`) katlayarak altındaki senkron çağrıları ön planda tutar.
+   - `collapseInternalSpans`: Kök başında başlayıp yanıt sonrası `max(15ms, svcDur/10)` içinde kapanan `postFlush` sarmalayıcı `INTERNAL` span’ları (ör. Spring `Filter`) ile aynı servis içindeki iç içe `SERVER` sarmalayıcıları katlanır; Kural 4 (paralel dal koruma) artık kardeşini tamamen kapsayan dış zarfları veya bozuk/taşan zamanlı `INTERNAL` span’ları korumaz.
+   - Trace Waterfall görünümünde `d.Bounds` dışında kalan ancak `Async` olmayan satırlar için **`Model dışı`** rozeti eklendi.
    - `c.span`: `revision >= 9` için çapraz-servis `windowFit` kırpma toleransı `max(20ms, xDur/4)`, aynı-servis `CLIENT` çağrıları için saat/kırpma toleransı `max(15ms, xDur/10)` olarak genişletildi.
 3. **Motor Sürümü ve Telemetri (`internal/api/jobs.go`, `ui/src/Trace.jsx`, `ui/src/DatasetPanel.jsx`)**
    - `Version = "ttgs-9"`, `refreshResponseModel` içine `"ttgs-8"` uyumluluğu ve `CausalStats["reattached-orphan"]` eklendi.
