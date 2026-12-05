@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from "react";
 import { Network } from "./Visuals";
 import { short, ms, request, cluster } from "./client";
 import SortableTable from "./SortableTable";
+import { NodeKindBadge } from "./NodeTag";
 
 const noImpacts = [];
 
@@ -170,14 +171,14 @@ export default function Topology({
         sortValue: (e) => `${short(e.Source)} ${short(e.Target)}`,
         render: (e) => (
           <>
+            <NodeKindBadge id={e.Source} />{" "}
             <button type="button" onClick={() => setFocus(e.Source)}>
               {short(e.Source)}
             </button>{" "}
-            →{" "}
+            → <NodeKindBadge id={e.Target} />{" "}
             <button type="button" onClick={() => setFocus(e.Target)}>
               {short(e.Target)}
-            </button>{" "}
-            {e.Type === "db" && <span className="badge db">DB</span>}
+            </button>
           </>
         ),
       },
@@ -385,8 +386,7 @@ export default function Topology({
           <div className="badge-row">
             {catalog.hubs.map((h) => (
               <button key={h} type="button" onClick={() => setFocus(h)}>
-                {h.startsWith("db/") && <span className="badge db">DB</span>}{" "}
-                {short(h)}
+                <NodeKindBadge id={h} /> {short(h)}
               </button>
             ))}
           </div>
@@ -397,7 +397,7 @@ export default function Topology({
         <div className="focus-panel">
           <div className="focus-header">
             <div>
-              <strong>{short(focus)}</strong>{" "}
+              <NodeKindBadge id={focus} /> <strong>{short(focus)}</strong>{" "}
               <span className="badge">{cluster(focus)}</span>
               <div>
                 <code>{focus}</code>

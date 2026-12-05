@@ -6,6 +6,7 @@ import {
   summarizeCriticalBreakdown,
 } from "./dagModel";
 import { ms, short } from "./client";
+import { NodeKindBadge } from "./NodeTag";
 
 const latency = (ns) =>
   ns > 0 && ns < 1e6
@@ -465,6 +466,13 @@ export default function Trace({ data, onClose }) {
                     >
                       <td className="num">{idx + 1}</td>
                       <td>
+                        {ln.role !== "join" && (
+                          <>
+                            <NodeKindBadge
+                              id={ln.role === "db" ? "db/x" : ln.service}
+                            />{" "}
+                          </>
+                        )}
                         <strong>{ln.title}</strong>
                       </td>
                       <td>{ln.subtitle}</td>
@@ -572,9 +580,13 @@ export default function Trace({ data, onClose }) {
                     {isAsync ? "Taşma" : "Geç"} +{ms(lateNS / 1e6)} ms
                   </small>
                 )}
-                {criticalOnly &&
-                  calls.has(s.ID) &&
-                  ` → ${short(calls.get(s.ID).Target)}`}
+                {calls.has(s.ID) && (
+                  <>
+                    {" → "}
+                    <NodeKindBadge id={calls.get(s.ID).Target} />{" "}
+                    {short(calls.get(s.ID).Target)}
+                  </>
+                )}
                 {criticalOnly && charges.has(s.ID) && (
                   <small> · katkı +{latency(charges.get(s.ID))}</small>
                 )}

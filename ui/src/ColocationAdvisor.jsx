@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ms, request, short } from "./client";
+import { isDB, ms, request, short } from "./client";
 import { ColocationChart } from "./Visuals";
 import SortableTable from "./SortableTable";
+import { NodeChip, NodeIdentity, NodeKindBadge } from "./NodeTag";
 
 const STATUS_LABELS = {
   anchor: "Ana hedef",
@@ -147,19 +148,32 @@ export default function ColocationAdvisor({
         label: "Bu adımda eklenen",
         type: "text",
         sortValue: (s) => (s.Added || []).map(short).join(", "),
-        render: (s) =>
-          (s.Added || []).map((id) => (
-            <code key={id} className="chip">
-              {short(id)}
-            </code>
-          )),
+        render: (s) => (
+          <div className="badge-row compact">
+            {(s.Added || []).map((id) => (
+              <NodeChip key={id} id={id} />
+            ))}
+          </div>
+        ),
       },
       {
         key: "moved",
         label: "Toplam taşınan",
         type: "number",
         sortValue: (s) => (s.Moved || []).length,
-        render: (s) => `${(s.Moved || []).length} düğüm`,
+        render: (s) => {
+          const moved = s.Moved || [];
+          const dbs = moved.filter(isDB).length;
+          const svcs = moved.length - dbs;
+          const parts = [];
+          if (svcs > 0) parts.push(`${svcs} servis`);
+          if (dbs > 0) parts.push(`${dbs} DB`);
+          return (
+            <span title={moved.map(short).join(", ")}>
+              {parts.join(" + ") || "0"}
+            </span>
+          );
+        },
       },
       {
         key: "cross",
@@ -245,12 +259,7 @@ export default function ColocationAdvisor({
         label: "Servis / Veritabanı",
         type: "text",
         sortValue: (c) => c.Service,
-        render: (c) => (
-          <div className="row-identity">
-            <strong>{short(c.Service)}</strong>
-            <small className="muted-id">{c.Service}</small>
-          </div>
-        ),
+        render: (c) => <NodeIdentity id={c.Service} />,
       },
       {
         key: "status",
@@ -345,15 +354,11 @@ export default function ColocationAdvisor({
               <small>Seçili ana hedefler ({anchors.length}):</small>
               <div className="badge-row">
                 {anchors.map((a) => (
-                  <button
+                  <NodeChip
                     key={a}
-                    type="button"
-                    className="chip-btn"
-                    title="Seçimden çıkar"
-                    onClick={() => setAnchors(anchors.filter((x) => x !== a))}
-                  >
-                    {short(a)} ×
-                  </button>
+                    id={a}
+                    onRemove={() => setAnchors(anchors.filter((x) => x !== a))}
+                  />
                 ))}
                 {anchors.length === 0 && (
                   <small className="err-text">En az bir hedef seçin</small>
@@ -399,8 +404,7 @@ export default function ColocationAdvisor({
                       }
                     />
                     <span>
-                      {id.startsWith("db/") && <span className="badge db">DB</span>}{" "}
-                      <code>{id}</code>
+                      <NodeKindBadge id={id} /> <code>{id}</code>
                     </span>
                   </label>
                 );
@@ -506,9 +510,7 @@ export default function ColocationAdvisor({
               )}
               <div className="badge-row">
                 {(step0.Moved || []).map((id) => (
-                  <code key={id} className="chip">
-                    {short(id)}
-                  </code>
+                  <NodeChip key={id} id={id} />
                 ))}
               </div>
             </div>
@@ -559,9 +561,7 @@ export default function ColocationAdvisor({
               )}
               <div className="badge-row">
                 {(rec.Moved || []).map((id) => (
-                  <code key={id} className="chip">
-                    {short(id)}
-                  </code>
+                  <NodeChip key={id} id={id} />
                 ))}
               </div>
             </div>
@@ -571,7 +571,7 @@ export default function ColocationAdvisor({
             <div className="blocker-alert" role="status">
               <div>
                 <strong>Darboğaz uyarısı:</strong>{" "}
-                <code>{short(topBlocker.Service)}</code> ({topBlocker.Reason})
+                <NodeChip id={topBlocker.Service} /> ({topBlocker.Reason})
                 taşınan grupla{" "}
                 <strong>
                   {topBlocker.CrossCalls.toLocaleString("tr-TR")}

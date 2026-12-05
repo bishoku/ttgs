@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useMemo, useState } from "react";
-import { short } from "./client";
+import { short, typedShort } from "./client";
+import { NodeChip, NodeKindBadge } from "./NodeTag";
 
 export default function ScenarioEditor({
   edges,
@@ -144,10 +145,10 @@ export default function ScenarioEditor({
       Name: rows
         .map((row) =>
           row.kind === "pair"
-            ? `${short(row.source)}→${short(row.target)} +${row.ms} ms`
+            ? `${typedShort(row.source)}→${typedShort(row.target)} +${row.ms} ms`
             : row.kind === "service"
-              ? `${short(row.target)} (${dirLabel[row.direction] || "gelen+giden"}) +${row.ms} ms`
-              : `${short(row.target)} +${row.ms} ms`,
+              ? `${typedShort(row.target)} (${dirLabel[row.direction] || "gelen+giden"}) +${row.ms} ms`
+              : `${typedShort(row.target)} +${row.ms} ms`,
         )
         .join(", "),
       Rules: rules,
@@ -167,8 +168,8 @@ export default function ScenarioEditor({
     for (const id of dcMoved) after[id] = "dc2";
     const summary =
       dcMoved.length <= 2
-        ? dcMoved.map(short).join(" + ")
-        : `${short(dcMoved[0])} +${dcMoved.length - 1} diğer`;
+        ? dcMoved.map(typedShort).join(" + ")
+        : `${typedShort(dcMoved[0])} +${dcMoved.length - 1} diğer`;
     return {
       Name: `DC2 taşıma (${summary}, ${rtt} ms)`,
       StrictAsync: strictAsync || undefined,
@@ -315,7 +316,10 @@ export default function ScenarioEditor({
                       </label>
                       {row.kind === "pair" && (
                         <label>
-                          Kaynak servis
+                          <span>
+                            Kaynak servis{" "}
+                            {row.source && <NodeKindBadge id={row.source} />}
+                          </span>
                           <input
                             list={sourcesListId}
                             required
@@ -328,9 +332,12 @@ export default function ScenarioEditor({
                         </label>
                       )}
                       <label>
-                        {row.kind === "service"
-                          ? "Servis"
-                          : "Hedef servis veya veritabanı"}
+                        <span>
+                          {row.kind === "service"
+                            ? "Servis"
+                            : "Hedef servis veya veritabanı"}{" "}
+                          {row.target && <NodeKindBadge id={row.target} />}
+                        </span>
                         <input
                           list={
                             row.kind === "service" ? servicesListId : targetsListId
@@ -459,10 +466,23 @@ export default function ScenarioEditor({
                 </label>
               </div>
               <p className="muted">
-                Seçili <strong>{dcMoved.length}</strong> düğüm <code>dc2</code>{" "}
-                veri merkezine taşınır; diğer tüm düğümler <code>dc1</code> içinde
-                kalır.
+                Seçili <strong>{dcMoved.length}</strong> bileşen{" "}
+                <code>dc2</code> veri merkezine taşınır; diğer tüm bileşenler{" "}
+                <code>dc1</code> içinde kalır.
               </p>
+              {dcMoved.length > 0 && (
+                <div className="badge-row">
+                  {dcMoved.map((nid) => (
+                    <NodeChip
+                      key={nid}
+                      id={nid}
+                      onRemove={() =>
+                        setDcMoved(dcMoved.filter((x) => x !== nid))
+                      }
+                    />
+                  ))}
+                </div>
+              )}
               <div className="check-grid scroll-sm">
                 {dcFilteredNodes.map((id) => {
                   const checked = dcMoved.includes(id);
@@ -480,10 +500,7 @@ export default function ScenarioEditor({
                         }
                       />
                       <span>
-                        {id.startsWith("db/") && (
-                          <span className="badge db">DB</span>
-                        )}{" "}
-                        <code>{id}</code>
+                        <NodeKindBadge id={id} /> <code>{id}</code>
                       </span>
                     </label>
                   );

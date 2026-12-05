@@ -58,6 +58,10 @@ export const ms = (v) =>
 
 export const short = (id) => id?.split("/").filter(Boolean).at(-1) || id;
 
+export const isDB = (id) => typeof id === "string" && id.startsWith("db/");
+
+export const typedShort = (id) => (isDB(id) ? `${short(id)} (DB)` : short(id));
+
 export const cluster = (id) =>
   id?.startsWith("db/")
     ? "DB · " + id.split("/").slice(1, 3).join("/")

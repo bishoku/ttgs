@@ -3,6 +3,7 @@ import { ms, short } from "./client";
 import { Chart, EndpointImpactChart } from "./Visuals";
 import ScenarioEditor from "./ScenarioEditor";
 import SortableTable from "./SortableTable";
+import { NodeChip, NodeIdentity, NodeKindBadge } from "./NodeTag";
 
 function severityInfo(stats) {
   const dp95 = stats.P95Change || 0;
@@ -81,6 +82,15 @@ export default function SimulationView({
 
   const activeRunJob = runs.find((j) => j.ID === run);
   const resultRules = activeRunJob?.Scenario?.Rules || [];
+  const dcMovedNodes = useMemo(() => {
+    const net = activeRunJob?.Scenario?.Network;
+    if (!net?.After) return [];
+    const def = net.DefaultDC || "dc1";
+    return Object.entries(net.After)
+      .filter(([, dc]) => dc && dc !== def)
+      .map(([id]) => id)
+      .sort();
+  }, [activeRunJob]);
   const overall = report?.Overall;
 
   const topEndpoint = useMemo(() => {
@@ -119,13 +129,21 @@ export default function SimulationView({
         render: (r) => {
           const { main, sub } = splitEndpointName(r.Name);
           const sev = severityInfo(r.Stats);
+          const showType = dim === "entries" || dim === "services";
           return (
             <div className="row-identity">
               <div className="row-title-line">
+                {showType && <NodeKindBadge id={r.Name} />}
                 <strong>{main}</strong>
                 <span className={`badge ${sev.cls}`}>{sev.label}</span>
               </div>
-              <small className="muted-id">{sub}</small>
+              {dim === "endpoints" && sub ? (
+                <small className="muted-id">
+                  <NodeKindBadge id={sub} /> {sub}
+                </small>
+              ) : (
+                <small className="muted-id">{sub}</small>
+              )}
             </div>
           );
         },
@@ -300,12 +318,7 @@ export default function SimulationView({
         label: "Veritabanı",
         type: "text",
         sortValue: (r) => r.name,
-        render: (r) => (
-          <div className="row-identity">
-            <strong>{short(r.name)}</strong>
-            <small className="muted-id">{r.name}</small>
-          </div>
-        ),
+        render: (r) => <NodeIdentity id={r.name} />,
       },
       {
         key: "calls",
@@ -354,28 +367,14 @@ export default function SimulationView({
         label: "Çağıran Servis",
         type: "text",
         sortValue: (r) => r.Source,
-        render: (r) => (
-          <>
-            <strong>{short(r.Source)}</strong>
-            <div>
-              <small className="muted-id">{r.Source}</small>
-            </div>
-          </>
-        ),
+        render: (r) => <NodeIdentity id={r.Source} />,
       },
       {
         key: "target",
         label: "Hedef Servis / DB",
         type: "text",
         sortValue: (r) => r.Target,
-        render: (r) => (
-          <>
-            <strong>{short(r.Target)}</strong>
-            <div>
-              <small className="muted-id">{r.Target}</small>
-            </div>
-          </>
-        ),
+        render: (r) => <NodeIdentity id={r.Target} />,
       },
       {
         key: "rtt",
@@ -537,12 +536,26 @@ export default function SimulationView({
 
         {resultRules.length > 0 && report && (
           <div className="badge-row" aria-label="Senaryo kuralları">
-            {resultRules.map((rule, i) => (
-              <span key={i} className="badge status-beneficial">
-                {short(rule.Target || rule.Service)} · +{rule.AdditionalRTTMS} ms (
-                {report.Hits?.[i] ?? 0} çağrı
-                {report.AsyncHits?.[i] > 0 && `, ${report.AsyncHits[i]} async`})
-              </span>
+            {resultRules.map((rule, i) => {
+              const id = rule.Target || rule.Service;
+              return (
+                <span key={i} className="badge status-beneficial">
+                  <NodeKindBadge id={id} />{" "}
+                  {rule.Source ? `${short(rule.Source)} → ` : ""}
+                  {short(id)} · +{rule.AdditionalRTTMS} ms ({report.Hits?.[i] ?? 0}{" "}
+                  çağrı
+                  {report.AsyncHits?.[i] > 0 && `, ${report.AsyncHits[i]} async`})
+                </span>
+              );
+            })}
+          </div>
+        )}
+
+        {dcMovedNodes.length > 0 && report && (
+          <div className="badge-row" aria-label="Taşınan bileşenler">
+            <small className="muted">DC2’ye taşınan bileşenler:</small>
+            {dcMovedNodes.map((nid) => (
+              <NodeChip key={nid} id={nid} />
             ))}
           </div>
         )}
