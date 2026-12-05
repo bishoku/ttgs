@@ -70,6 +70,7 @@ export default function Trace({ data, onClose }) {
   const [criticalOnly, setCriticalOnly] = useState(false);
   const [spanSearch, setSpanSearch] = useState("");
   const [alignedView, setAlignedView] = useState(false);
+  const [waterfallMode, setWaterfallMode] = useState("service-db");
   const dialogRef = useRef(null);
   const titleId = useId();
 
@@ -151,11 +152,17 @@ export default function Trace({ data, onClose }) {
 
   function selectSpan(id) {
     if (!criticalCalls.has(id)) setCriticalOnly(false);
+    if (waterfallMode === "service-db" && !serviceDbIdSet.has(id)) {
+      setWaterfallMode("raw");
+    }
     select(id);
   }
 
-  // Compute hierarchical pre-order span tree + optional aligned timestamps.
-  const orderedSpans = useMemo(() => {
+  // Compute hierarchical pre-order span trees:
+  // 1) rawOrderedSpans: full OTel span hierarchy (including all INTERNAL wrappers)
+  // 2) serviceDbSpans: clean service & DB call tree (collapses same-service INTERNAL/wrapper spans
+  //    and merges paired RPC CLIENT + remote entry spans into a single service hop)
+  const { rawOrderedSpans, serviceDbSpans } = useMemo(() => {
     const all = Object.values(r.Spans || {});
     const childrenByParent = new Map();
     const roots = [];
@@ -172,8 +179,8 @@ export default function Trace({ data, onClose }) {
     sortByTime(roots);
     for (const list of childrenByParent.values()) sortByTime(list);
 
-    const out = [];
-    function walk(s, depth, inheritedOffset, parentAlignedStart, parentAlignedEnd) {
+    const rawOut = [];
+    function walkRaw(s, depth, inheritedOffset, parentAlignedStart, parentAlignedEnd) {
       let ownOffset = inheritedOffset;
       if (alignedMap[s.ID] !== undefined) {
         ownOffset += alignedMap[s.ID];
@@ -189,7 +196,7 @@ export default function Trace({ data, onClose }) {
       const lateNS =
         pEnd !== undefined && dispEnd > pEnd ? dispEnd - pEnd : 0;
 
-      out.push({
+      rawOut.push({
         span: s,
         depth,
         dispStart,
@@ -202,12 +209,225 @@ export default function Trace({ data, onClose }) {
           ch.Service === s.Service || alignedMap[ch.ID] !== undefined
             ? ownOffset
             : 0;
-        walk(ch, depth + 1, childInherited, dispStart, dispEnd);
+        walkRaw(ch, depth + 1, childInherited, dispStart, dispEnd);
       }
     }
-    for (const rootSpan of roots) walk(rootSpan, 0, 0, undefined, undefined);
-    return out;
-  }, [r.Spans, alignedMap, alignedView]);
+    for (const rootSpan of roots) walkRaw(rootSpan, 0, 0, undefined, undefined);
+
+    const svcOut = [];
+    function walkServiceDb(
+      s,
+      depth,
+      inheritedOffset,
+      parentAlignedStart,
+      parentAlignedEnd,
+      inheritedAsync,
+    ) {
+      let ownOffset = inheritedOffset;
+      if (alignedMap[s.ID] !== undefined) {
+        ownOffset += alignedMap[s.ID];
+      }
+      const dispStart = alignedView ? s.Start + ownOffset : s.Start;
+      const dispEnd = alignedView ? s.End + ownOffset : s.End;
+      const rawParent = s.Parent ? r.Spans[s.Parent] : null;
+      const pStart = alignedView ? parentAlignedStart : rawParent?.Start;
+      const pEnd = alignedView ? parentAlignedEnd : rawParent?.End;
+      const earlyNS =
+        pStart !== undefined && dispStart < pStart ? pStart - dispStart : 0;
+      const lateNS =
+        pEnd !== undefined && dispEnd > pEnd ? dispEnd - pEnd : 0;
+
+      const call = calls.get(s.ID);
+      const isAsyncHere =
+        inheritedAsync ||
+        asyncCallSet.has(s.ID) ||
+        Boolean(d.AsyncBranches?.[s.ID]) ||
+        s.Kind === "CONSUMER" ||
+        s.Detached;
+      const isRoot = s.ID === r.Root || !rawParent;
+      const isCrossService = Boolean(rawParent && rawParent.Service !== s.Service);
+      const children = childrenByParent.get(s.ID) || [];
+
+      const nextChildOffset = (ch, baseOffset, baseSvc) =>
+        ch.Service === baseSvc || alignedMap[ch.ID] !== undefined
+          ? baseOffset
+          : 0;
+
+      // 1) DB call
+      if (call?.Type === "db" || (s.DB && !s.Wrapper)) {
+        const target = call?.Target || s.DB;
+        svcOut.push({
+          span: s,
+          depth,
+          dispStart,
+          dispEnd,
+          earlyNS,
+          lateNS,
+          nodeId: target,
+          label: short(target),
+          sublabel: s.Op && s.Op !== "db.operation" ? s.Op : "",
+          isAsync: isAsyncHere,
+          isAligned: alignedMap[s.ID] !== undefined,
+        });
+        for (const ch of children) {
+          walkServiceDb(
+            ch,
+            depth + 1,
+            nextChildOffset(ch, ownOffset, s.Service),
+            dispStart,
+            dispEnd,
+            isAsyncHere,
+          );
+        }
+        return;
+      }
+
+      // 2) RPC CLIENT call (merge with paired remote SERVER / cross-service entry span)
+      if (call?.Type === "rpc") {
+        let remoteSpan =
+          call.Paired && call.Server ? r.Spans[call.Server] : null;
+        if (!remoteSpan) {
+          const crossChildren = children.filter(
+            (ch) => ch.Service !== s.Service,
+          );
+          if (crossChildren.length === 1) {
+            remoteSpan = crossChildren[0];
+          }
+        }
+        if (remoteSpan) {
+          const targetId = remoteSpan.Service || call.Target;
+          const mergedAsync =
+            isAsyncHere ||
+            Boolean(d.AsyncBranches?.[remoteSpan.ID]) ||
+            remoteSpan.Detached;
+          svcOut.push({
+            span: s,
+            pairedServer: remoteSpan,
+            depth,
+            dispStart,
+            dispEnd,
+            earlyNS,
+            lateNS,
+            nodeId: targetId,
+            label: short(targetId),
+            sublabel: remoteSpan.Op || s.Op,
+            isAsync: mergedAsync,
+            isAligned:
+              alignedMap[remoteSpan.ID] !== undefined ||
+              alignedMap[s.ID] !== undefined,
+          });
+          let remoteOffset = nextChildOffset(remoteSpan, ownOffset, s.Service);
+          if (alignedMap[remoteSpan.ID] !== undefined) {
+            remoteOffset += alignedMap[remoteSpan.ID];
+          }
+          const remoteStart = alignedView
+            ? remoteSpan.Start + remoteOffset
+            : remoteSpan.Start;
+          const remoteEnd = alignedView
+            ? remoteSpan.End + remoteOffset
+            : remoteSpan.End;
+          for (const ch of childrenByParent.get(remoteSpan.ID) || []) {
+            walkServiceDb(
+              ch,
+              depth + 1,
+              nextChildOffset(ch, remoteOffset, remoteSpan.Service),
+              remoteStart,
+              remoteEnd,
+              mergedAsync,
+            );
+          }
+          for (const ch of children) {
+            if (ch.ID === remoteSpan.ID) continue;
+            walkServiceDb(
+              ch,
+              depth + 1,
+              nextChildOffset(ch, ownOffset, s.Service),
+              dispStart,
+              dispEnd,
+              isAsyncHere,
+            );
+          }
+          return;
+        }
+        svcOut.push({
+          span: s,
+          depth,
+          dispStart,
+          dispEnd,
+          earlyNS,
+          lateNS,
+          nodeId: call.Target,
+          label: short(call.Target),
+          sublabel: s.Op,
+          isAsync: isAsyncHere,
+          isAligned: alignedMap[s.ID] !== undefined,
+        });
+        for (const ch of children) {
+          walkServiceDb(
+            ch,
+            depth + 1,
+            nextChildOffset(ch, ownOffset, s.Service),
+            dispStart,
+            dispEnd,
+            isAsyncHere,
+          );
+        }
+        return;
+      }
+
+      // 3) Root service or direct cross-service entry span
+      if (isRoot || isCrossService) {
+        svcOut.push({
+          span: s,
+          depth,
+          dispStart,
+          dispEnd,
+          earlyNS,
+          lateNS,
+          nodeId: s.Service,
+          label: short(s.Service),
+          sublabel: s.Op,
+          isAsync: isAsyncHere,
+          isAligned: alignedMap[s.ID] !== undefined,
+        });
+        for (const ch of children) {
+          walkServiceDb(
+            ch,
+            depth + 1,
+            nextChildOffset(ch, ownOffset, s.Service),
+            dispStart,
+            dispEnd,
+            isAsyncHere,
+          );
+        }
+        return;
+      }
+
+      // 4) Same-service INTERNAL / UNSPECIFIED / Wrapper / PRODUCER -> collapse through
+      for (const ch of children) {
+        walkServiceDb(
+          ch,
+          depth,
+          nextChildOffset(ch, ownOffset, s.Service),
+          parentAlignedStart,
+          parentAlignedEnd,
+          isAsyncHere,
+        );
+      }
+    }
+    for (const rootSpan of roots) {
+      walkServiceDb(rootSpan, 0, 0, undefined, undefined, false);
+    }
+
+    return { rawOrderedSpans: rawOut, serviceDbSpans: svcOut };
+  }, [r.Spans, r.Root, calls, asyncCallSet, d.AsyncBranches, alignedMap, alignedView]);
+
+  const serviceDbIdSet = useMemo(
+    () => new Set(serviceDbSpans.map((x) => x.span.ID)),
+    [serviceDbSpans],
+  );
+  const orderedSpans =
+    waterfallMode === "service-db" ? serviceDbSpans : rawOrderedSpans;
 
   const timeBounds = useMemo(() => {
     if (!orderedSpans.length) return { start: 0, duration: 1 };
@@ -566,6 +786,26 @@ export default function Trace({ data, onClose }) {
 
       <h3>Waterfall · zaman çizelgesi ve saat uyumu</h3>
       <div className="waterfall-toolbar">
+        <div
+          className="segmented"
+          role="group"
+          aria-label="Waterfall görünüm modu"
+        >
+          <button
+            type="button"
+            aria-pressed={waterfallMode === "service-db"}
+            onClick={() => setWaterfallMode("service-db")}
+          >
+            Servis &amp; DB ({serviceDbSpans.length})
+          </button>
+          <button
+            type="button"
+            aria-pressed={waterfallMode === "raw"}
+            onClick={() => setWaterfallMode("raw")}
+          >
+            Ham span’lar ({rawOrderedSpans.length})
+          </button>
+        </div>
         <input
           type="search"
           value={spanSearch}
@@ -603,11 +843,18 @@ export default function Trace({ data, onClose }) {
         )}
       </div>
       <div className="scroll waterfall">
-        {visibleSpans.map(({ span: s, depth, dispStart, dispEnd, earlyNS, lateNS }) => {
+        {visibleSpans.map((row) => {
+          const { span: s, depth, dispStart, dispEnd, earlyNS, lateNS } = row;
+          const isServiceDb = waterfallMode === "service-db";
           const isCritical = criticalCalls.has(s.ID);
           const isAsync =
-            asyncCallSet.has(s.ID) || Boolean(d.AsyncBranches?.[s.ID]);
-          const isAligned = alignedMap[s.ID] !== undefined;
+            row.isAsync !== undefined
+              ? row.isAsync
+              : asyncCallSet.has(s.ID) || Boolean(d.AsyncBranches?.[s.ID]);
+          const isAligned =
+            row.isAligned !== undefined
+              ? row.isAligned
+              : alignedMap[s.ID] !== undefined;
           const hasSkew = earlyNS > 0 || lateNS > 0;
           return (
             <button
@@ -616,9 +863,21 @@ export default function Trace({ data, onClose }) {
               className={selected === s.ID ? "active" : ""}
               onClick={() => select(s.ID)}
             >
-              <span style={{ paddingLeft: `${Math.min(depth, 6) * 12}px` }}>
+              <span style={{ paddingLeft: `${Math.min(depth, 8) * 14}px` }}>
                 {depth > 0 && <small className="tree-branch">└</small>}
-                {short(s.Service)} · {s.Op}
+                {isServiceDb ? (
+                  <>
+                    <NodeKindBadge id={row.nodeId} />{" "}
+                    <strong>{row.label}</strong>
+                    {row.sublabel && (
+                      <small className="muted"> · {row.sublabel}</small>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {short(s.Service)} · {s.Op}
+                  </>
+                )}
                 {isCritical && (
                   <small className="badge status-recommended">Kritik</small>
                 )}
@@ -628,25 +887,25 @@ export default function Trace({ data, onClose }) {
                 {isAsync && (
                   <small className="badge status-neutral">Async</small>
                 )}
-                {earlyNS > 0 && (
+                {!isServiceDb && earlyNS > 0 && (
                   <small className="badge state-failed">
                     Erken -{ms(earlyNS / 1e6)} ms
                   </small>
                 )}
-                {lateNS > 0 && (
+                {!isServiceDb && lateNS > 0 && (
                   <small className="badge state-failed">
                     {isAsync ? "Taşma" : "Geç"} +{ms(lateNS / 1e6)} ms
                   </small>
                 )}
-                {calls.has(s.ID) && (
+                {!isServiceDb && calls.has(s.ID) && (
                   <>
                     {" → "}
                     <NodeKindBadge id={calls.get(s.ID).Target} />{" "}
                     {short(calls.get(s.ID).Target)}
                   </>
                 )}
-                {criticalOnly && charges.has(s.ID) && (
-                  <small> · katkı +{latency(charges.get(s.ID))}</small>
+                {charges.has(s.ID) && (criticalOnly || isServiceDb) && (
+                  <small> · +{latency(charges.get(s.ID))}</small>
                 )}
               </span>
               <i>

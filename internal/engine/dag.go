@@ -441,6 +441,10 @@ func (c *compiler) overlapsForegroundExternalSibling(parent, s, svcRoot Span, ro
 	return false
 }
 
+func isInternalKind(k string) bool {
+	return k == "INTERNAL" || k == "" || k == "0" || k == "UNSPECIFIED"
+}
+
 func (c *compiler) collapseInternalSpans(rootID string) {
 	collapsed := map[string]bool{}
 	origParent := make(map[string]string, len(c.spans))
@@ -458,14 +462,14 @@ func (c *compiler) collapseInternalSpans(rootID string) {
 		rootTol := min(int64(5e6), max(int64(1e6), svcDur/50))
 		parent, hasParent := c.spans[s.Parent]
 
-		// Collapse same-service INTERNAL wrappers unless one of the 4 safety rules applies:
+		// Collapse same-service INTERNAL/UNSPECIFIED/wrapper spans unless one of the 4 safety rules applies:
 		// 1. Root span (id == rootID)
 		// 2. Cross-service boundary or orphan (!hasParent || parent.Service != s.Service)
 		// 3. Detached, explicit join, call-bearing, or overrunning async (s.End > svcRoot.End + rootTol)
 		// 4. Multi-call parallel fork branch (overlaps foreground external sibling AND >=2 sequential calls)
 		_, isCall := c.calls[id]
 		if id != rootID &&
-			s.Kind == "INTERNAL" &&
+			(isInternalKind(s.Kind) || s.Wrapper) &&
 			!isCall &&
 			hasParent &&
 			parent.Service == s.Service &&

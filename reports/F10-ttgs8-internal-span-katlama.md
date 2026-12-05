@@ -12,7 +12,7 @@ Kurumsal Java/Spring/Hibernate trace’lerinde aynı servis içindeki onlarca ar
    - `DAG.CollapsedInternal` alanı eklendi (`json:",omitempty"`).
    - `Compile(r)` varsayılanı `CompileRevision(r, 8)` olarak güncellendi.
    - `collapseInternalSpans(rootID)` iki fazlı algoritma ile çalışır:
-     - **Faz 1 (Güvenlik kuralları değerlendirmesi)**: Aynı servis içindeki `INTERNAL` span’lar şu **4 koruma istisnası** dışında katlanmak üzere işaretlenir:
+     - **Faz 1 (Güvenlik kuralları değerlendirmesi)**: Aynı servis içindeki `INTERNAL`, `UNSPECIFIED`/`""` veya redundant `Wrapper` (`jdbc.pool` vb.) span’lar şu **4 koruma istisnası** dışında katlanmak üzere işaretlenir:
        1. **Kök span (`id == rootID`)**: Korunur.
        2. **Servisler arası sınır (`parent.Service != s.Service`) veya yetim span**: Uzak servis kimliği ve saat farkı hizalaması (`AlignedServers`) için korunur.
        3. **Gerçek `@Async` / taşan veya açık işaretli span (`Detached`, `Join != ""`, `c.calls[id]`, veya `s.End > svcRoot.End + rootTol`)**: Arka plan görevinin altındaki `CLIENT` çağrılarının yanlışlıkla ön plana çekilmemesi için korunur.
@@ -27,9 +27,10 @@ Kurumsal Java/Spring/Hibernate trace’lerinde aynı servis içindeki onlarca ar
    - `TestTTGS8SmartInternalSpanCollapse`:
      - `deep_chain_cross_service_and_overrunning_async`: 5 katmanlı Spring/Hibernate zinciri + leaf `Jackson.writeValue` + uzak servis `Criteria.list` (7 `INTERNAL` span) katlandı; uzak `CustomerController` (Kural 2) saat hizalandı; `AsyncAuditTask` `[150, 260]` (Kural 3) `overrunning-async` olarak korunarak içindeki `dbAsync` `[155, 185]` ön plana alınmadı (`200 ms -> 206 ms`, `hits=2`, `asyncHits=1`).
      - `parallel_fork_with_sequential_calls_preserved`: `CompletableFuture.taskA` (`db1 -> db2`) paralel `POST /reserve` ile çakıştığında Kural 4 ile korundu, içindeki tek çağrılı `OrderRepo.load` katlandı ve `+3 ms` DB artışı seri `db1 + db2` üzerinden tam `+6 ms` (`100 ms -> 106 ms`) verdi.
-4. **Arayüz Telemetrisi (`ui/src/Trace.jsx`, `ui/src/DatasetPanel.jsx`)**
+4. **Arayüz Telemetrisi ve Servis & DB Çağrı Ağacı (`ui/src/Trace.jsx`, `ui/src/DatasetPanel.jsx`)**
    - Trace detay başlığına `Katlanan internal (N)` rozeti eklendi.
    - Aktif snapshot özet kartlarına `Katlanan internal` metriği eklendi.
+   - Trace Waterfall görünümüne varsayılan olarak açık **`Servis & DB (N)`** modu eklendi (ara `INTERNAL` / `UNSPECIFIED` / `Wrapper` / `PRODUCER` span’larını gizleyip altındaki harici çağrıları üst servise bağlar; eşleşmiş RPC `CLIENT` + uzak `SERVER`/giriş span’ını tek servis düğümünde birleştirir). Tek tıkla **`Ham span’lar (M)`** moduna geçilebilir.
 
 ## Doğrulama Koşulları ve Sonuçlar
 

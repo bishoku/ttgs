@@ -341,8 +341,8 @@ func TestTTGS7EnterpriseSpringHibernateKafkaRecovery(t *testing.T) {
 	if len(d.OmittedBranches) != 0 || len(d.UncertainCalls) != 0 {
 		t.Fatalf("expected zero omitted/uncertain sync branches, got omitted=%v uncertain=%v", d.OmittedBranches, d.UncertainCalls)
 	}
-	if d.CollapsedInternal != 2 {
-		t.Fatalf("expected 2 same-service INTERNAL wrappers collapsed (Session.saveOrUpdate, Criteria.list), got %d", d.CollapsedInternal)
+	if d.CollapsedInternal != 3 {
+		t.Fatalf("expected 3 same-service INTERNAL/wrapper spans collapsed (Session.saveOrUpdate, Criteria.list, jdbc.pool), got %d", d.CollapsedInternal)
 	}
 	if d.AlignedServers["0000000000000005"] == 0 {
 		t.Fatalf("expected cross-service INTERNAL CustomerController to be clock-aligned, got %v", d.AlignedServers)
@@ -499,6 +499,42 @@ func TestTTGS8SmartInternalSpanCollapse(t *testing.T) {
 		// Because taskA was preserved, db1 and db2 stay SERIAL (+3ms + +3ms = +6ms), NOT parallel (+3ms)!
 		if o.Baseline.NS != 100e6 || o.Simulated.NS != 106e6 || o.Hits[0] != 2 {
 			t.Fatalf("expected 100ms -> 106ms (+6ms serial inside parallel fork), got %d -> %d hits=%v", o.Baseline.NS, o.Simulated.NS, o.Hits)
+		}
+	})
+
+	t.Run("unspecified_kind_and_client_wrapper_collapsed", func(t *testing.T) {
+		tid := "000000000000000000000000000000c3"
+		tr := model.Trace{
+			Batches: []model.Batch{{
+				Resource: model.Resource{Attributes: []model.Attr{
+					model.A("service.name", "gateway"),
+					model.A("service.namespace", "shop"),
+				}},
+				Scopes: []model.Scope{{Spans: []model.WireSpan{
+					{Trace: tid, ID: "0000000000000001", Name: "/order", Kind: "SPAN_KIND_SERVER", Start: base, End: base + 100e6, Attributes: []model.Attr{model.A("http.route", "/order")}},
+					// Custom framework span with SPAN_KIND_UNSPECIFIED ("0")
+					{Trace: tid, ID: "0000000000000002", Parent: "0000000000000001", Name: "CustomFilter", Kind: "SPAN_KIND_UNSPECIFIED", Start: base + 5e6, End: base + 40e6},
+					// Redundant pool CLIENT wrapper around physical JDBC CLIENT
+					{Trace: tid, ID: "0000000000000003", Parent: "0000000000000002", Name: "jdbc.pool", Kind: "SPAN_KIND_CLIENT", Start: base + 10e6, End: base + 35e6, Attributes: []model.Attr{model.A("db.system.name", "postgres"), model.A("db.namespace", "orders-db")}},
+					{Trace: tid, ID: "0000000000000004", Parent: "0000000000000003", Name: "SELECT", Kind: "SPAN_KIND_CLIENT", Start: base + 11e6, End: base + 34e6, Attributes: []model.Attr{model.A("db.system.name", "postgres"), model.A("db.namespace", "orders-db")}},
+				}}},
+			}},
+		}
+		r := Normalize(tr)
+		d := Compile(r)
+		if d.Reason != "" || d.CollapsedInternal != 2 {
+			t.Fatalf("expected UNSPECIFIED + Wrapper collapsed (2), got reason=%q collapsed=%d", d.Reason, d.CollapsedInternal)
+		}
+		dbTarget := "db//shop//orders-db"
+		m := map[EdgeKey]*Edge{}
+		Catalog(m, r)
+		compiled, err := CompileRules(Scenario{Rules: []Rule{{Target: dbTarget, AdditionalRTTMS: 4}}}, Edges(m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := Simulate(r, d, compiled)
+		if o.Baseline.NS != 100e6 || o.Simulated.NS != 104e6 || o.Hits[0] != 1 {
+			t.Fatalf("expected 100ms -> 104ms (hits=1), got %d -> %d hits=%v", o.Baseline.NS, o.Simulated.NS, o.Hits)
 		}
 	})
 }
