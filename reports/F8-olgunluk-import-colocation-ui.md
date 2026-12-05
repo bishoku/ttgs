@@ -1,0 +1,71 @@
+# F8 · TTGS Olgunlaştırma, Toplu Trace Import, Birlikte Taşıma Optimizasyonu ve UI/UX Raporu
+
+**Tarih:** 2026-12-05  
+**Motor Sürümü:** `ttgs-6`
+
+## 1. Yapılan Mimari ve Motor İyileştirmeleri
+
+### A. OpenTelemetry Semantik Genişletmesi ve `ttgs-6` Nedensellik Motoru
+- **OTLP Skaler Değer ve Attribute Desteği ([wire.go](file:///Users/barishoku/devel/ttgs/internal/model/wire.go), [snapshot.go](file:///Users/barishoku/devel/ttgs/internal/tempo/snapshot.go), [normalize.go](file:///Users/barishoku/devel/ttgs/internal/engine/normalize.go)):**
+  - `Value.UnmarshalJSON` artık `stringValue` yanında `boolValue`, `intValue` ve `doubleValue` değerlerini kanonik string olarak okur.
+  - Güvenli whitelist'e `k8s.namespace.name`, `k8s.cluster.name`, `cloud.region`, `url.template`, `rpc.service`, `rpc.system`, `net.peer.name`, `net.sock.peer.addr`, `messaging.system`, `messaging.operation`, `messaging.operation.type`, `messaging.destination.name`, `messaging.destination.template` eklendi. SQL ifadeleri, bind değerleri, URL query string'leri ve kimlik bilgileri korunarak temizlenmeye devam eder.
+- **Standart OTel Trace Kurtarma Kuralları ([dag.go](file:///Users/barishoku/devel/ttgs/internal/engine/dag.go)):**
+  - **Paralel Fork-Join Çıkarımı (`InferredJoins`):** `ttgs.join=all` attribute'u olmadan tamamlanmış örtüşen alt span'ler paralel fork-join olarak modellenir (`TestStaggeredSpawnAndEvidence`).
+  - **Genelleştirilmiş Saat Kayması Hizalaması (`AlignedServers`):** Eşleşmiş RPC'lerde veya servis sınırını geçen `SERVER` span'lerinde `len(candidates) == 1` ve `len(s.Links) == 0` kısıtları kaldırıldı; sunucu süresi istemciden küçük flush taşması kadar (`max(10 ms, %20)`) uzun olduğunda çocuk çağrılar sığıyorsa yerel boşluk kırpılarak hizalanır (`TestRPCAlignmentRequiresContainedDurationAndUniqueChild`, `TestTTGS6AsyncConsumerAndSkewedFlushRecovery`).
+  - **Async ve Yanıt Sonrası Dal İzolasyonu (`AsyncBranches`, `AsyncCalls`, `AsyncHits`):** `CONSUMER` dalları, ayrık tüketici kökleri ve ebeveyn yanıt döndükten sonra kapanan arka plan dalları `UncertainCalls` yerine `AsyncCalls` olarak ayrılır. Böylece aynı DB'yi veya servisi paylaşan bir `CONSUMER` dalı, ana ön-plan HTTP isteğinin simülasyonunu dışlamaz; ön-plan `Hits` ve izole `AsyncHits` ayrı raporlanır. İstenirse `Scenario.StrictAsync: true` ile katı dışlama seçilebilir.
+  - **Etkin Kök Kurtarma (`RecoveredRoot`):** `Parent == ""` kök span'inin kayıp olduğu trace'lerde tekil üst aday kök olarak kurtarılır (`TestOTelAttributeFallbacksAndRecoveredRoot`).
+  - **Geriye Dönük Uyumluluk:** `CompileRevision(r, 2..5)` yolları ve önceki `fixture.Cases` (`0..11`) golden sonuçları korundu.
+
+### B. Toplu Trace İçe Aktarma (Bulk Import)
+- **Streaming ve 64-Shard Birleştirici ([import.go](file:///Users/barishoku/devel/ttgs/internal/tempo/import.go), [import.go](file:///Users/barishoku/devel/ttgs/internal/api/import.go)):**
+  - Mevcut Tempo `/api/search` ve `/api/v2/traces/{id}` akışı korunarak `POST /api/datasets/import` (streaming `multipart/form-data` ve ham gövde), `GET /api/imports` ve `POST /api/datasets/import-local` (`IMPORT_DIR`) eklendi.
+  - OTLP JSON/NDJSON, Tempo JSON/NDJSON, Jaeger JSON (`{"data":[...]}`) ve sıkıştırılmış `.gz`, `.tar`, `.tar.gz`, `.tgz`, `.zip` arşivleri desteklenir.
+  - OTel Collector `fileexporter` çıktılarındaki parçalı `resourceSpans` satırları `SanitizeSpan` temizliğinden geçirilerek `traceId` ilk baytına göre 64 disk shard'ına dağıtılır ve birleştirilir.
+
+### C. DC Yerleşim ve Birlikte Taşıma (Co-Location) Optimizasyonu
+- **Kısmi DC Yerleşimi ve Negatif RTT Deltası ([scenario.go](file:///Users/barishoku/devel/ttgs/internal/engine/scenario.go), [dag.go](file:///Users/barishoku/devel/ttgs/internal/engine/dag.go)):**
+  - `Scenario.Network.DefaultDC` ile katalogdaki binlerce düğümün tamamını yazmadan yalnızca taşınan servis/DB'leri `After` haritasında belirtmek mümkün hale getirildi.
+  - `b < a` (birlikte taşıma veya geri taşıma sonucu RTT azalması) desteklendi; `Replay` düğüm ve span bitiş sınırlarını negatif olmayan sürelerle korur (`TestNetworkNegativeDeltaAndPartialPlacement`).
+- **Birlikte Taşıma Danışmanı ([placement.go](file:///Users/barishoku/devel/ttgs/internal/engine/placement.go), [colocation.go](file:///Users/barishoku/devel/ttgs/internal/api/colocation.go)):**
+  - `POST /api/jobs/{id}/colocation` uç noktası; seçilen ana hedef(ler) DC2'ye taşındığında en yüksek 40 bağlı adayı ve çiftli zincirleri (`A -> B -> DB`) gerçek `DAG.Replay` üzerinde değerlendirerek adım adım overhead eğrisi ve tek tıkla çalıştırılabilir `Scenario` üretir.
+  - `MaxTraces` üst sınırı `250.000` trace'e çıkarıldı.
+
+### D. UI / UX Yenilemesi
+- **Sekmeler ve Aktif Snapshot Çubuğu ([main.jsx](file:///Users/barishoku/devel/ttgs/ui/src/main.jsx), [style.css](file:///Users/barishoku/devel/ttgs/ui/src/style.css)):** 4 sekme (`Veri seti`, `Topoloji`, `Simülasyon`, `Birlikte taşıma`), `EventSource` canlı SSE ilerleme takibi, aktif snapshot özet çubuğu.
+- **Veri Seti Ekranı ([DatasetPanel.jsx](file:///Users/barishoku/devel/ttgs/ui/src/DatasetPanel.jsx)):** Tempo ve Toplu Dosya İçe Aktar sekmeleri, sürükle-bırak yükleme progress çubuğu, `IMPORT_DIR` listesi, nedensellik kazanım kartları (`aligned-rpc`, `inferred-join`, `async-isolated`, `recovered-root`).
+- **Topoloji ve Simülasyon ([Topology.jsx](file:///Users/barishoku/devel/ttgs/ui/src/Topology.jsx), [ScenarioEditor.jsx](file:///Users/barishoku/devel/ttgs/ui/src/ScenarioEditor.jsx), [SortableTable.jsx](file:///Users/barishoku/devel/ttgs/ui/src/SortableTable.jsx)):** Düğüm arama/tür filtresi, doğrudan simülasyon/birlikte taşıma aksiyonları, 3 modlu senaryo editörü (`Hedef/Bağlantı`, `DC Taşıma`, `JSON`), `StrictAsync` seçeneği, sabit başlıklı sıralanabilir/filtrelenebilir tablolar ve yan yana A/B endpoint karşılaştırma tablosu.
+- **Birlikte Taşıma ve Trace İnceleme ([ColocationAdvisor.jsx](file:///Users/barishoku/devel/ttgs/ui/src/ColocationAdvisor.jsx), [Trace.jsx](file:///Users/barishoku/devel/ttgs/ui/src/Trace.jsx)):** Adım adım taşıma eğrisi + tek tıkla tam simülasyon, servis coupling tablosu, `showModal()` + `closedby="any"` (+ Safari pointer fallback) ve waterfall span arama/rozetleri.
+
+---
+
+## 2. Doğrulama Sonuçları ve Sayısal Golden Gözlemler
+
+### Çalıştırılan Komutlar ve Koşullar
+- Ortam: Yerel macOS çalışma alanı (`/Users/barishoku/devel/ttgs`), Go test runner (HTTP handler + bellek/geçici dizin transport ile; canlı container/tarayıcı/kurumsal Tempo veya PostgreSQL/DuckDB yayını bu adımda çalıştırılmadı).
+- `go test -race -count=1 ./...`: **GEÇTİ**
+  - `ttgs/cmd/ttgs`: `1.341s`
+  - `ttgs/internal/api`: `41.098s`
+  - `ttgs/internal/engine`: `1.752s`
+  - `ttgs/internal/tempo`: `2.543s`
+- `go vet ./...`: **GEÇTİ**
+- `(cd ui && npm run build)`: **GEÇTİ** (`vite v7.3.6`, 32 modül, `360ms`; çıktı: `dist/index.html`, `dist/assets/index-DC3HdEkI.css`, `dist/assets/index-C8cUt0sS.js`)
+- `(cd ui/visuals && npm run build)`: **GEÇTİ** (`esbuild`, `132ms`; çıktı: `../dist/visualizations.js` `641.0kb`, `../dist/assets/elk.bundled-MMSBKPOA.js` `1.4mb`, `../dist/assets/chunk-LO2VGA6C.js` `861b`)
+- `python3 -m py_compile deploy/export.py deploy/admin.py scripts/smoke.py`: **GEÇTİ**
+- `docker compose config -q`: **GEÇTİ**
+
+### Gözlenen Sayısal Sonuçlar (HTTP Handler & Engine Birim Testleri)
+| Kontrol | Koşul | Gözlenen Sonuç |
+|---|---|---|
+| Pilot Tempo uyumluluğu (`TestPilotWorkflow`) | 12 mock trace, `orders-main` +3 ms | 11 uygun, 1 orphan; P95 artışı: `/serial-db` `120 ms`, `/barriers` `24 ms`, `/parallel-db` `3 ms`, `/control` `0 ms` |
+| Toplu Import eşdeğerliği (`TestBulkImportMatchesPilotWorkflow`) | `testdata/pilot-traces.ndjson.gz` multipart upload, +3 ms | 12 trace alındı, 11 uygun, 1 orphan; `/serial-db` `120 ms`, `/barriers` `24 ms`, `/parallel-db` `3 ms`, `/control` `0 ms` |
+| Parçalı OTel Collector & SQL temizliği (`TestImportFragmentedOTelNDJSONAndSQLRedaction`) | Aynı `traceId` farklı satırlarda + `db.statement`/`http.url` | 2 batch tek trace'de birleşti; hassas ifadeler sıfır sızıntı ile temizlendi |
+| Birlikte Taşıma Danışmanı (`TestColocationAPIAndFullRunExecution`) | `orders-main` DC2'ye, +3 ms RTT, `PinEntries=true`, `PinOtherDBs=true` | Adım 0 (yalnız DB): `P95Change = 120 ms`; Önerilen adım (`orders-main` + `test/shop/orders`): `P95Change = 3 ms` (>%80 kazanç); tam `POST /api/runs` doğrulaması `P95Change = 3 ms` |
+| Negatif RTT delta (`TestNetworkNegativeDeltaAndPartialPlacement`) | `orders` geri `dc1`'e taşınır (-3 ms) | `180 ms -> 57 ms` |
+| Async Consumer + Flush Taşması (`TestTTGS6AsyncConsumerAndSkewedFlushRecovery`) | `orders` sunucu +4 ms flush, `PRODUCER -> CONSUMER` aynı `orders-main` DB | Ön-plan `120 ms -> 126 ms` (`Hits=2`, `AsyncHits=1`); `StrictAsync=true` ile `uncertain-response-dependency` |
+
+---
+
+## 3. Açık Kapılar ve Sonraki Adımlar
+- Canlı kurumsal Tempo / OTLP Collector veri seti üzerinde `docker compose up --build` ile PostgreSQL/DuckDB Parquet yayını (`deploy/export.py`) ve `scripts/smoke.py` uçtan uca container doğrulaması yapılmalıdır.
+- Chrome üzerinde `scripts/browser-benchmark.mjs` ile 2.000 düğümlü Topoloji benchmark'ının ve yeni UI sekmelerinin tarayıcı doğrulaması yapılmalıdır.
+- Çok büyük (100K+ trace) kurumsal arşivlerde tekil `.json.gz` dosya I/O'su yerine segmentli paketleme sonraki fazda ele alınabilir.

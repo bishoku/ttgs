@@ -49,7 +49,7 @@ type Manifest struct {
 var allowed = map[string]bool{}
 
 func init() {
-	for _, k := range strings.Fields("service.name service.namespace deployment.environment deployment.environment.name cloud.availability_zone ttgs.dc http.route rpc.method db.system.name db.system db.namespace db.name server.address peer.service ttgs.join ttgs.detached ttgs.db.level") {
+	for _, k := range strings.Fields("service.name service.namespace k8s.namespace.name k8s.cluster.name deployment.environment deployment.environment.name cloud.availability_zone cloud.region ttgs.dc http.route url.template rpc.method rpc.service rpc.system db.system.name db.system db.namespace db.name server.address net.peer.name net.sock.peer.addr peer.service messaging.system messaging.operation messaging.operation.type messaging.destination.name messaging.destination.template ttgs.join ttgs.detached ttgs.db.level") {
 		allowed[k] = true
 	}
 }
@@ -60,8 +60,21 @@ func safeOperation(s model.WireSpan) string {
 	if model.Get(s.Attributes, "db.system", "db.system.name") != "" || sqlOperation.MatchString(s.Name) {
 		return "db.operation"
 	}
-	if route := model.Get(s.Attributes, "http.route", "rpc.method"); route != "" {
+	if route := model.Get(s.Attributes, "http.route", "url.template"); route != "" {
 		return strings.SplitN(route, "?", 2)[0]
+	}
+	if method := model.Get(s.Attributes, "rpc.method"); method != "" {
+		if svc := model.Get(s.Attributes, "rpc.service"); svc != "" {
+			return svc + "/" + method
+		}
+		return method
+	}
+	if dest := model.Get(s.Attributes, "messaging.destination.template", "messaging.destination.name"); dest != "" {
+		op := model.Get(s.Attributes, "messaging.operation.type", "messaging.operation")
+		if op != "" {
+			return op + " " + dest
+		}
+		return dest
 	}
 	if strings.ContainsAny(s.Name, "/?") {
 		return "untemplated-request"
@@ -72,13 +85,81 @@ func clean(attrs []model.Attr) []model.Attr {
 	out := attrs[:0]
 	for _, a := range attrs {
 		if allowed[a.Key] {
-			if a.Key == "http.route" {
+			if a.Key == "http.route" || a.Key == "url.template" {
 				a.Value.String = strings.SplitN(a.Value.String, "?", 2)[0]
 			}
 			out = append(out, a)
 		}
 	}
 	return out
+}
+
+// CleanResourceAttributes strips unapproved attributes from a resource in place.
+func CleanResourceAttributes(r *model.Resource) {
+	r.Attributes = clean(r.Attributes)
+}
+
+// SanitizeSpan normalizes identifiers and strips unsafe attributes from a single wire span.
+func SanitizeSpan(x *model.WireSpan, expectedTraceID string) error {
+	tid, ok := HexID(x.Trace, 16)
+	if !ok || (expectedTraceID != "" && tid != expectedTraceID) {
+		if expectedTraceID != "" {
+			return fmt.Errorf("trace identity mismatch")
+		}
+		return fmt.Errorf("invalid trace identity")
+	}
+	x.Trace = tid
+	sid, ok := HexID(x.ID, 8)
+	if !ok {
+		return fmt.Errorf("invalid span identity")
+	}
+	x.ID = sid
+	if x.Parent != "" {
+		v, ok := HexID(x.Parent, 8)
+		if !ok {
+			return fmt.Errorf("invalid parent identity")
+		}
+		x.Parent = v
+		if v == "0000000000000000" {
+			x.Parent = ""
+		}
+	}
+	for i := range x.Links {
+		if lt, ok := HexID(x.Links[i].Trace, 16); ok {
+			x.Links[i].Trace = lt
+		}
+		if ls, ok := HexID(x.Links[i].Span, 8); ok {
+			x.Links[i].Span = ls
+		}
+	}
+	x.Attributes = clean(x.Attributes)
+	x.Name = safeOperation(*x)
+	return nil
+}
+
+// SanitizeTrace cleans a complete trace payload and checks whether its root falls in [startSec, endSec).
+func SanitizeTrace(t *model.Trace, expectedID string, startSec, endSec int64) (hasRoot, inWindow bool, err error) {
+	for bi := range t.Batches {
+		b := &t.Batches[bi]
+		CleanResourceAttributes(&b.Resource)
+		b.Scopes = append(b.Scopes, b.Old...)
+		b.Old = nil
+		for si := range b.Scopes {
+			for j := range b.Scopes[si].Spans {
+				x := &b.Scopes[si].Spans[j]
+				if err := SanitizeSpan(x, expectedID); err != nil {
+					return false, false, err
+				}
+				if x.Parent == "" {
+					hasRoot = true
+					if (startSec == 0 && endSec == 0) || (x.Start/1e9 >= startSec && x.Start/1e9 < endSec) {
+						inWindow = true
+					}
+				}
+			}
+		}
+	}
+	return hasRoot, inWindow, nil
 }
 func (s *Source) fetch(ctx context.Context, dir, id string, p Spec) (Entry, error) {
 	e := Entry{ID: id}
@@ -116,45 +197,9 @@ func (s *Source) fetch(ctx context.Context, dir, id string, p Spec) (Entry, erro
 			return e, fmt.Errorf("empty trace payload")
 		}
 		partial := fmt.Sprint(raw.Status)
-		in, root := false, false
-		for bi := range t.Batches {
-			b := &t.Batches[bi]
-			b.Resource.Attributes = clean(b.Resource.Attributes)
-			b.Scopes = append(b.Scopes, b.Old...)
-			b.Old = nil
-			for si := range b.Scopes {
-				for j := range b.Scopes[si].Spans {
-					x := &b.Scopes[si].Spans[j]
-					tid, ok := HexID(x.Trace, 16)
-					if !ok || tid != id {
-						return e, fmt.Errorf("trace identity mismatch")
-					}
-					x.Trace = tid
-					sid, ok := HexID(x.ID, 8)
-					if !ok {
-						return e, fmt.Errorf("invalid span identity")
-					}
-					x.ID = sid
-					if x.Parent != "" {
-						v, ok := HexID(x.Parent, 8)
-						if !ok {
-							return e, fmt.Errorf("invalid parent identity")
-						}
-						x.Parent = v
-						if v == "0000000000000000" {
-							x.Parent = ""
-						}
-					}
-					x.Attributes = clean(x.Attributes)
-					x.Name = safeOperation(*x)
-					if x.Parent == "" {
-						root = true
-						if x.Start/1e9 >= p.Start && x.Start/1e9 < p.End {
-							in = true
-						}
-					}
-				}
-			}
+		root, in, err := SanitizeTrace(&t, id, p.Start, p.End)
+		if err != nil {
+			return e, err
 		}
 		e.State = "ok"
 		if partial != "<nil>" && partial != "0" && partial != "COMPLETE" && partial != "STATUS_COMPLETE" {

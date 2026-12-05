@@ -14,15 +14,17 @@ type Edge struct {
 type Network struct {
 	Before, After map[string]string
 	RTT           map[string]map[string]float64
+	DefaultDC     string `json:",omitempty"`
 }
 type Rule struct {
 	Source, Target, Service, Direction string
 	AdditionalRTTMS                    float64
 }
 type Scenario struct {
-	Name    string
-	Rules   []Rule
-	Network *Network
+	Name        string
+	Rules       []Rule
+	Network     *Network
+	StrictAsync bool `json:",omitempty"`
 }
 type Match struct {
 	Rule int
@@ -130,20 +132,32 @@ func CompileRules(s Scenario, edges []Edge, catalogIDs ...string) (map[EdgeKey]M
 			}
 		}
 		if priority == 0 && s.Network != nil {
-			lookup := func(m map[string]string) (float64, bool) {
-				a, b := m[e.Source], m[e.Target]
+			resolve := func(m, fallback map[string]string, id string) string {
+				if m != nil && m[id] != "" {
+					return m[id]
+				}
+				if fallback != nil && fallback[id] != "" {
+					return fallback[id]
+				}
+				return s.Network.DefaultDC
+			}
+			lookup := func(m, fallback map[string]string) (float64, bool) {
+				a := resolve(m, fallback, e.Source)
+				b := resolve(m, fallback, e.Target)
 				if a == "" || b == "" {
 					return 0, false
 				}
 				v, ok := s.Network.RTT[a][b]
 				return v, ok && validMS(v)
 			}
-			a, ok := lookup(s.Network.Before)
-			b, ok2 := lookup(s.Network.After)
-			if !ok || !ok2 || b < a {
+			a, ok := lookup(s.Network.Before, nil)
+			b, ok2 := lookup(s.Network.After, s.Network.Before)
+			if !ok || !ok2 {
 				return nil, fmt.Errorf("invalid placement or RTT for %s -> %s", e.Source, e.Target)
 			}
-			out[k] = Match{-1, int64(math.Round((b - a) * 1e6))}
+			if deltaNS := int64(math.Round((b - a) * 1e6)); deltaNS != 0 {
+				out[k] = Match{-1, deltaNS}
+			}
 		}
 	}
 	return out, nil
@@ -152,14 +166,29 @@ func CompileRules(s Scenario, edges []Edge, catalogIDs ...string) (map[EdgeKey]M
 type Outcome struct {
 	Baseline, Simulated Replay
 	Hits                map[int]int
+	AsyncHits           map[int]int `json:",omitempty"`
 	Applied             map[string]Match
 }
 
 func Simulate(r Record, d DAG, rules map[EdgeKey]Match) Outcome {
 	o := Outcome{Baseline: d.Replay(nil), Hits: map[int]int{}, Applied: map[string]Match{}}
 	layer := map[string]int64{}
+	async := map[string]bool{}
+	for _, id := range d.AsyncCalls {
+		async[id] = true
+	}
+	for _, id := range d.UncertainCalls {
+		async[id] = true
+	}
 	for _, c := range r.Calls {
 		if m, ok := rules[Key(c)]; ok {
+			if async[c.ID] {
+				if o.AsyncHits == nil {
+					o.AsyncHits = map[int]int{}
+				}
+				o.AsyncHits[m.Rule]++
+				continue
+			}
 			o.Hits[m.Rule]++
 			o.Applied[c.ID] = m
 			layer[c.ID] = m.NS

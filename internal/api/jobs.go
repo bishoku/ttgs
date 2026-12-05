@@ -21,7 +21,7 @@ import (
 	"ttgs/internal/tempo"
 )
 
-const Version = "ttgs-5"
+const Version = "ttgs-6"
 
 type Job struct {
 	ID, Kind, State, Error, Dataset, Engine, Tenant string
@@ -35,6 +35,8 @@ type App struct {
 	Source                        *tempo.Source
 	Workers                       int
 	CompileWorkers, ReplayWorkers int
+	MaxImportBytes                int64
+	ImportDir                     string
 	mu                            sync.Mutex
 	active                        map[string]context.CancelFunc
 	slots                         chan struct{}
@@ -129,7 +131,7 @@ func (a *App) launch(id string) error {
 		}
 		if err == nil {
 			if j.Kind == "dataset" {
-				err = a.dataset(ctx, j, progress)
+				err = a.datasetJob(ctx, &j, progress)
 			} else {
 				err = a.run(ctx, j, progress)
 			}
@@ -170,13 +172,22 @@ type Artifact struct {
 func (x *Artifact) refreshResponseModel(version string) {
 	switch version {
 	case Version:
-		if x.DAG.ClockBoundary != nil {
+		if x.DAG.ClockBoundary != nil || len(x.DAG.OmittedBranches) > 0 || len(x.DAG.Overrunning) > 0 {
 			x.DAG = engine.Compile(x.Record)
 			return
 		}
 		switch x.DAG.Reason {
-		case "clock-boundary", "unresolved-async", "orphan":
+		case "clock-boundary", "unresolved-async", "unresolved-join", "multiple-roots", "missing-root", "orphan":
 			x.DAG = engine.Compile(x.Record)
+		}
+	case "ttgs-5":
+		if x.DAG.ClockBoundary != nil {
+			x.DAG = engine.CompileRevision(x.Record, 5)
+			return
+		}
+		switch x.DAG.Reason {
+		case "clock-boundary", "unresolved-async", "orphan":
+			x.DAG = engine.CompileRevision(x.Record, 5)
 		}
 	case "ttgs-4":
 		switch x.DAG.Reason {
@@ -209,19 +220,48 @@ type Index struct {
 	Edges           []engine.Edge
 	Quality         map[string]int
 	Coverage        map[string]int
+	CausalStats     map[string]int `json:",omitempty"`
 	Endpoints       map[string]map[string]int
 	Examples        map[string]string
 	EndpointsByNode map[string]map[string]string
 }
 
 func (a *App) dataset(ctx context.Context, j Job, progress func(int, int)) error {
+	return a.datasetJob(ctx, &j, progress)
+}
+
+func (a *App) datasetJob(ctx context.Context, j *Job, progress func(int, int)) error {
 	dir := a.dir(j.ID)
 	start := time.Now()
-	m, e := a.Source.Snapshot(ctx, dir, j.Spec, a.Workers, progress)
+	var m tempo.Manifest
+	var e error
+	if j.Spec.SourceType == "import" {
+		paths := make([]string, 0, len(j.Spec.ImportFiles))
+		for _, name := range j.Spec.ImportFiles {
+			if j.Spec.LocalImport {
+				p, err := a.safeImportPath(name)
+				if err != nil {
+					return err
+				}
+				paths = append(paths, p)
+			} else {
+				paths = append(paths, filepath.Join(dir, "staging", name))
+			}
+		}
+		m, e = tempo.ImportSnapshot(ctx, dir, paths, a.Source.Tenant, j.Spec, progress)
+		if e == nil {
+			j.Spec = m.Spec
+			if !j.Spec.LocalImport {
+				_ = os.RemoveAll(filepath.Join(dir, "staging"))
+			}
+		}
+	} else {
+		m, e = a.Source.Snapshot(ctx, dir, j.Spec, a.Workers, progress)
+	}
 	if e != nil {
 		return e
 	}
-	index := Index{Quality: map[string]int{}, Coverage: map[string]int{}, Endpoints: map[string]map[string]int{}, Examples: map[string]string{}}
+	index := Index{Quality: map[string]int{}, Coverage: map[string]int{}, CausalStats: map[string]int{}, Endpoints: map[string]map[string]int{}, Examples: map[string]string{}}
 	index.Ingestion.ElapsedMS = time.Since(start).Milliseconds()
 	index.Ingestion.SaturatedWindows = m.Saturated
 	index.Ingestion.SkippedByLimit = m.SkippedByLimit
@@ -278,6 +318,18 @@ func (a *App) dataset(ctx context.Context, j Job, progress func(int, int)) error
 			if d.Partial() {
 				state = "eligible-partial"
 			}
+			if len(d.AlignedServers) > 0 {
+				index.CausalStats["aligned-rpc"]++
+			}
+			if len(d.InferredJoins) > 0 {
+				index.CausalStats["inferred-join"]++
+			}
+			if len(d.AsyncBranches) > 0 {
+				index.CausalStats["async-isolated"]++
+			}
+			if d.RecoveredRoot {
+				index.CausalStats["recovered-root"]++
+			}
 			index.Strata[entry.Stratum].Eligible++
 		} else {
 			index.Strata[entry.Stratum].Excluded++
@@ -322,13 +374,15 @@ func (a *App) dataset(ctx context.Context, j Job, progress func(int, int)) error
 }
 
 type Row struct {
-	ExcludedHits map[int]int `json:",omitempty"`
-	PartialModel bool        `json:",omitempty"`
-	Sample       engine.Sample
-	Internal     map[string][]engine.Sample
-	Hits         map[int]int
-	DB           map[string]DB
-	Reason       string
+	ExcludedHits  map[int]int `json:",omitempty"`
+	AsyncHits     map[int]int `json:",omitempty"`
+	PartialModel  bool        `json:",omitempty"`
+	AsyncIsolated bool        `json:",omitempty"`
+	Sample        engine.Sample
+	Internal      map[string][]engine.Sample
+	Hits          map[int]int
+	DB            map[string]DB
+	Reason        string
 }
 type DB struct{ Calls, Matched, Critical int }
 type EdgeImpact struct {
@@ -339,6 +393,8 @@ type EdgeImpact struct {
 type Report struct {
 	SlowedTraces                                       int
 	ExcludedHits                                       map[int]int `json:",omitempty"`
+	AsyncHits                                          map[int]int `json:",omitempty"`
+	AsyncTraces                                        int         `json:",omitempty"`
 	PartialModels                                      int         `json:",omitempty"`
 	EdgeImpacts                                        []EdgeImpact
 	WeightedEndpoints                                  []engine.Ranking
@@ -403,7 +459,7 @@ func (a *App) run(ctx context.Context, j Job, progress func(int, int)) error {
 				return Row{}, e
 			}
 			x.refreshResponseModel(Version)
-			row = analyze(x, rules)
+			row = analyze(x, rules, j.Scenario.StrictAsync)
 			if entry.Weight > 0 {
 				row.Sample.W = entry.Weight
 				for k, rows := range row.Internal {
@@ -431,6 +487,15 @@ func (a *App) run(ctx context.Context, j Job, progress func(int, int)) error {
 		} else {
 			if row.PartialModel {
 				rep.PartialModels++
+			}
+			if row.AsyncIsolated {
+				rep.AsyncTraces++
+			}
+			for rule, n := range row.AsyncHits {
+				if rep.AsyncHits == nil {
+					rep.AsyncHits = map[int]int{}
+				}
+				rep.AsyncHits[rule] += n
 			}
 			p := row.Sample
 			if p.S > p.B {
@@ -471,9 +536,13 @@ func (a *App) run(ctx context.Context, j Job, progress func(int, int)) error {
 	rep.ElapsedMS = time.Since(start).Milliseconds()
 	return store.Write(filepath.Join(a.dir(j.ID), "summary.json"), rep)
 }
-func analyze(x Artifact, rules map[engine.EdgeKey]engine.Match) Row {
+func analyze(x Artifact, rules map[engine.EdgeKey]engine.Match, strictAsync bool) Row {
 	r, d := x.Record, x.DAG
-	v := Row{Reason: d.ScenarioReason(r, rules), PartialModel: d.Partial()}
+	v := Row{
+		Reason:        d.ScenarioReasonWithOptions(r, rules, strictAsync),
+		PartialModel:  d.Partial(),
+		AsyncIsolated: len(d.AsyncBranches) > 0,
+	}
 	if v.Reason != "" {
 		v.ExcludedHits = map[int]int{}
 		for _, call := range r.Calls {
@@ -488,6 +557,7 @@ func analyze(x Artifact, rules map[engine.EdgeKey]engine.Match) Row {
 	p := engine.Sample{ID: r.Trace, Service: root.Service, Endpoint: r.Endpoint, Block: root.Start / 3_600_000_000_000, B: float64(o.Baseline.NS) / 1e6, S: float64(o.Simulated.NS) / 1e6, W: 1}
 	v.Sample = p
 	v.Hits = o.Hits
+	v.AsyncHits = o.AsyncHits
 	v.Internal = map[string][]engine.Sample{}
 	v.DB = map[string]DB{}
 	critical := map[string]bool{}

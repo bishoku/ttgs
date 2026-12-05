@@ -1,10 +1,38 @@
 package model
 
 // Wire types cover the OTLP/JSON span fields used by the analytics pipeline.
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 type Value struct {
 	String string `json:"stringValue,omitempty"`
+}
+
+func (v *Value) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		String *string     `json:"stringValue"`
+		Bool   *bool       `json:"boolValue"`
+		Int    json.Number `json:"intValue"`
+		Double json.Number `json:"doubleValue"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	switch {
+	case raw.String != nil:
+		v.String = *raw.String
+	case raw.Bool != nil:
+		v.String = fmt.Sprint(*raw.Bool)
+	case raw.Int != "":
+		v.String = raw.Int.String()
+	case raw.Double != "":
+		v.String = raw.Double.String()
+	default:
+		v.String = ""
+	}
+	return nil
 }
 type Attr struct {
 	Key   string `json:"key"`

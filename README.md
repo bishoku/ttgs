@@ -46,10 +46,27 @@ Keşif `GET /api/search` ile yapılır. Tam trace `GET /api/v2/traces/{id}` üze
 ## Analiz sözleşmesi
 
 - Zaman UTC, aralık yarı açık, motor birimi tamsayı ns, rapor ms. Yalnız gözlenen çağrı başına **bir toplam ek RTT** uygulanır. Seri bağımlılıklar toplanır, birleşmelerde en geç biten dal belirleyicidir. Fiziksel Oracle fetch/execute sayısı, yeni retry ve kuyruk etkisi kapsam dışındadır.
-- RPC için CLIENT ve SERVER parent bağıyla eşleşir. Servis kimliği ortam/namespace/isime, DB kimliği bunlara ek olarak adres ve DB adına bağlıdır. DB wrapper `ttgs.db.level=wrapper` ile, beklenen paralel dallar `ttgs.join=all`, detached dallar `ttgs.detached=true` **string attribute** ile işaretlenebilir. Bunlar yerel enstrümantasyon sözleşmesidir. Çözülemeyen örtüşme, orphan ve saat sınırı ihlali raporda dışlama nedenidir.
+- RPC için CLIENT ve SERVER parent bağıyla eşleşir. Servis kimliği ortam/namespace/isime (`deployment.environment*` / `k8s.cluster.name`, `service.namespace` / `k8s.namespace.name`, `service.name`), DB kimliği bunlara ek olarak adres (`server.address` / `net.peer.name`) ve DB adına (`db.namespace` / `db.name`) bağlıdır.
+- Motor sürümü `ttgs-6`, standart OpenTelemetry verilerinde ek özel attribute gerektirmeden çalışacak biçimde tasarlanmıştır:
+  - Örtüşen tamamlanmış alt span’ler varsayılan olarak paralel fork-join (`InferredJoins`) kabul edilir (`ttgs.join=all` opsiyoneldir).
+  - Eşleşmiş RPC’lerde ve servis sınırını geçen `SERVER` span’lerinde saat kayması (birden çok kardeş span, `Links` veya küçük post-response flush taşması dahil) ana süre içinde hizalanır (`AlignedServers`).
+  - `CONSUMER` dalları, ayrık tüketici kökleri ve ebeveyn yanıt döndükten sonra kapanan dallar `AsyncBranches` / `AsyncCalls` olarak ana yanıttan izole edilir; varsayılan olarak ön-plan simülasyonunu bloke etmez (`Scenario.StrictAsync: true` ile eski katı dışlama açılabilir).
+  - Tekil üst/gateway span’i eksik olan trace’lerde etkin kök kurtarılır (`RecoveredRoot`).
 - P95 değişimi = Q95(senaryo) − Q95(baseline). İstek artışının P95’i = Q95(senaryo − baseline). Genel dağılım tüm uygun trace’lerle hesaplanır. İç servis süreleri birbirine eklenemez.
-- Dataset API’sinde `PerStratum` ile servis/endpoint/UTC saat/DB çağrı sayısı grubuna kota uygulanabilir. Varsayılan tam sayımdır. Kota sonrasında N/n ağırlığı yalnız getirilen kohortu temsil eder. `StableWindows` son iki pencere eklemesi ve bootstrap güven aralığına ilişkin sayısal bir göstergedir. Trafik döngüsünü ve tail sampling etkisini ayrıca değerlendirin.
+- Dataset API’sinde `PerStratum` ile servis/endpoint/UTC saat/DB çağrı sayısı grubuna kota uygulanabilir (`MaxTraces` üst sınırı `250.000`’dir). Varsayılan tam sayımdır. Kota sonrasında N/n ağırlığı yalnız getirilen kohortu temsil eder. `StableWindows` son iki pencere eklemesi ve bootstrap güven aralığına ilişkin sayısal bir göstergedir. Trafik döngüsünü ve tail sampling etkisini ayrıca değerlendirin.
 - Kimlik bilgileri deployment seviyesindedir. Tek deployment tek tenant ve tek yazıcı içindir. Varsayılan dış erişim localhost’a bağlıdır. Paylaşımlı kurulum için kimlik doğrulayan ters proxy ve tenant başına ayrı servis/PVC/DB erişimi kullanın.
+
+## Toplu Trace İçe Aktarma (Bulk Import)
+
+Tempo endpoint’i yanında, dışarıdan toplanan trace arşivleri doğrudan HTTP stream veya sunucu dizini (`IMPORT_DIR`) üzerinden içe aktarılabilir.
+
+- **Desteklenen biçimler:** OTLP JSON / NDJSON (`.ndjson`, `.jsonl`, `.json`), Tempo `/api/v2/traces` JSON/NDJSON, Jaeger JSON (`{"data":[...]}`) ve sıkıştırılmış `.gz`, `.tar`, `.tar.gz`, `.tgz`, `.zip` arşivleri.
+- **Parçalı trace birleştirme:** OTel Collector `fileexporter` çıktılarında farklı mikroservislere dağılmış aynı `traceId` satırları, 64 disk shard’ı üzerinden birleştirilir ve aynı SQL/PII temizliğinden (`SanitizeSpan`) geçirilir.
+- **Sınırlar:** Varsayılan maksimum yükleme boyutu `2 GiB` (`MAX_IMPORT_MB` ile ayarlanabilir). `start` / `end` boş bırakılırsa zaman aralığı trace’lerden otomatik çıkarılır.
+
+```sh
+curl -F "files=@testdata/pilot-traces.ndjson.gz" -F "label=Pilot Import" http://localhost:8080/api/datasets/import
+```
 
 ## API örnekleri
 
@@ -74,10 +91,20 @@ curl localhost:8080/api/jobs
 }
 ```
 
-Servis kuralı için `{"Service":"test/shop/orders","Direction":"both","AdditionalRTTMS":2}` kullanın. Yön seçenekleri inbound/outbound/both. Çift kuralı hedef kuralını geçersiz kılar. Eşit öncelikte çakışma reddedilir. DC senaryosunda `Scenario.Network.Before` ve `After` tüm ilgili katalog kimliklerini DC adına eşler. `RTT` yönlü matristir, örnek `{"dc1":{"dc1":0,"dc2":5},"dc2":{"dc1":5,"dc2":0}}`. Motor yeni eksi eski RTT hesaplar.
+Servis kuralı için `{"Service":"test/shop/orders","Direction":"both","AdditionalRTTMS":2}` kullanın. Yön seçenekleri inbound/outbound/both. Çift kuralı hedef kuralını geçersiz kılar. Eşit öncelikte çakışma reddedilir. DC senaryosunda `Scenario.Network.DefaultDC` tanımlanarak yalnızca taşınan servis/DB’ler `After` haritasına yazılabilir; `RTT` yönlü matristir ve negatif delta (birlikte taşıma sonucu RTT azalması) desteklenir.
+
+```sh
+curl -H 'Content-Type: application/json' \
+  -d '{"Anchors":["db/test/shop//orders-main"],"AdditionalRTTMS":3,"MaxAdditions":5,"PinEntries":true,"PinOtherDBs":true}' \
+  http://localhost:8080/api/jobs/<dataset-id>/colocation
+```
 
 | Yol | İçerik |
 |---|---|
+| POST /api/datasets/import | Streaming multipart veya ham OTLP/Tempo/Jaeger (.json/.ndjson/.gz/.tar.gz/.zip) içe aktarım |
+| GET /api/imports | `IMPORT_DIR` altındaki içe aktarılabilir yerel dosyalar |
+| POST /api/datasets/import-local | `IMPORT_DIR` dosyalarından snapshot oluşturma |
+| POST /api/jobs/{dataset}/colocation | DC taşımasında minimum overhead için birlikte taşınacak servis önerisi |
 | GET /api/jobs/{id}/events | SSE ilerleme |
 | POST /api/jobs/{id}/cancel veya /resume | İptal veya checkpoint’ten devam |
 | GET /api/jobs/{dataset}/index veya /manifest | Katalog, katmanlar, dışlamalar veya snapshot üyeliği |

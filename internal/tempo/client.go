@@ -114,11 +114,15 @@ func pause(ctx context.Context, d time.Duration) error {
 }
 
 type Spec struct {
-	Start, End int64
-	Query      string
-	Limit      int
-	PerStratum int
-	MaxTraces  int `json:",omitempty"`
+	Start, End  int64
+	Query       string
+	Limit       int
+	PerStratum  int
+	MaxTraces   int      `json:",omitempty"`
+	SourceType  string   `json:",omitempty"`
+	ImportLabel string   `json:",omitempty"`
+	ImportFiles []string `json:",omitempty"`
+	LocalImport bool     `json:",omitempty"`
 }
 type Candidates struct {
 	IDs            []string

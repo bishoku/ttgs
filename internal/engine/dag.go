@@ -30,9 +30,15 @@ type DAG struct {
 	Overrunning     []string          `json:",omitempty"`
 	UncertainCalls  []string          `json:",omitempty"`
 	OmittedBranches map[string]string `json:",omitempty"`
+	InferredJoins   []string          `json:",omitempty"`
+	AsyncBranches   map[string]string `json:",omitempty"`
+	AsyncCalls      []string          `json:",omitempty"`
+	RecoveredRoot   bool              `json:",omitempty"`
 }
 
-func (d DAG) Partial() bool { return len(d.OmittedBranches) > 0 || len(d.Overrunning) > 0 }
+func (d DAG) Partial() bool {
+	return len(d.OmittedBranches) > 0 || len(d.Overrunning) > 0 || len(d.AsyncBranches) > 0 || d.RecoveredRoot
+}
 
 type Replay struct {
 	NS            int64
@@ -46,6 +52,7 @@ func (d DAG) Replay(extra map[string]int64) Replay {
 	r := Replay{Finish: make([]int64, n), Slack: make([]int64, n), Ties: map[int][]int{}}
 	parent := make([]int, n)
 	weight := make([]int64, n)
+	spanStart := make(map[string]int64, len(d.Bounds))
 	for i, v := range d.Nodes {
 		p := -1
 		for _, j := range v.Pred {
@@ -62,6 +69,9 @@ func (d DAG) Replay(extra map[string]int64) Replay {
 				}
 			}
 		}
+		if v.Role == "start" {
+			spanStart[v.Span] = r.Finish[i]
+		}
 		add := extra[v.Charge]
 		switch v.Role {
 		case "request":
@@ -69,11 +79,20 @@ func (d DAG) Replay(extra map[string]int64) Replay {
 		case "response":
 			add -= add / 2
 		case "db":
+			if v.NS+add < 0 {
+				add = -v.NS
+			}
 		default:
 			add = 0
 		}
 		weight[i] = v.NS + add
 		r.Finish[i] += weight[i]
+		if v.Role == "end" && p >= 0 {
+			if minEnd, ok := spanStart[v.Span]; ok && r.Finish[i] < minEnd {
+				weight[i] += minEnd - r.Finish[i]
+				r.Finish[i] = minEnd
+			}
+		}
 	}
 	r.NS = r.Finish[d.Response]
 	for p := d.Response; p >= 0; p = parent[p] {
@@ -96,20 +115,32 @@ func (d DAG) Replay(extra map[string]int64) Replay {
 }
 
 type compiler struct {
-	d        DAG
-	r        Record
-	children map[string][]Span
-	calls    map[string]Call
-	revision int
+	d            DAG
+	r            Record
+	children     map[string][]Span
+	calls        map[string]Call
+	revision     int
+	capped       map[string]int64
+	inferredSeen map[string]bool
+	asyncSeen    map[string]bool
 }
 
 func Compile(r Record) DAG {
-	return CompileRevision(r, 5)
+	return CompileRevision(r, 6)
 }
 
 // CompileRevision preserves the response model used by previously published runs.
 func CompileRevision(r Record, revision int) DAG {
-	c := compiler{d: DAG{Bounds: map[string]Interval{}}, r: r, children: map[string][]Span{}, calls: map[string]Call{}, revision: revision}
+	c := compiler{
+		d:            DAG{Bounds: map[string]Interval{}},
+		r:            r,
+		children:     map[string][]Span{},
+		calls:        map[string]Call{},
+		revision:     revision,
+		capped:       map[string]int64{},
+		inferredSeen: map[string]bool{},
+		asyncSeen:    map[string]bool{},
+	}
 	for _, k := range []string{"conflict", "negative", "multiple-roots", "ambiguous-server"} {
 		if r.Quality[k] > 0 {
 			c.d.Reason = k
@@ -145,8 +176,18 @@ func CompileRevision(r Record, revision int) DAG {
 		return c.d
 	}
 	c.d.Observed = root.End - root.Start
+	if revision >= 6 {
+		c.d.RecoveredRoot = r.RecoveredRoot
+	}
 	for _, call := range r.Calls {
 		c.calls[call.ID] = call
+	}
+	detachedSet := map[string]bool{}
+	if revision >= 6 {
+		for _, id := range r.DetachedRoots {
+			detachedSet[id] = true
+			c.recordAsyncBranch(id, "detached-root")
+		}
 	}
 	last, e := c.span(root, nil)
 	if e != nil {
@@ -171,6 +212,9 @@ func CompileRevision(r Record, revision int) DAG {
 			return c.d
 		}
 		for id, span := range r.Spans {
+			if id == r.Root || detachedSet[id] {
+				continue
+			}
 			if _, ok := r.Spans[span.Parent]; span.Parent != "" && !ok {
 				c.omitBranch(id, "orphan")
 			}
@@ -178,6 +222,8 @@ func CompileRevision(r Record, revision int) DAG {
 	}
 	sort.Strings(c.d.Overrunning)
 	sort.Strings(c.d.UncertainCalls)
+	sort.Strings(c.d.AsyncCalls)
+	sort.Strings(c.d.InferredJoins)
 	c.d.Response = last
 	if diff := c.d.Replay(nil).NS - c.d.Observed; diff > max(int64(1e6), c.d.Observed/100) || -diff > max(int64(1e6), c.d.Observed/100) {
 		c.d.Reason = "baseline-error"
@@ -211,15 +257,74 @@ func (c *compiler) recordUncertainCalls(id string) {
 	}
 }
 
+func (c *compiler) recordAsyncBranch(id, reason string) {
+	if c.d.AsyncBranches == nil {
+		c.d.AsyncBranches = map[string]string{}
+	}
+	c.d.AsyncBranches[id] = reason
+	c.recordAsyncCalls(id)
+}
+
+func (c *compiler) recordAsyncCalls(id string) {
+	if _, ok := c.calls[id]; ok && !c.asyncSeen[id] {
+		c.asyncSeen[id] = true
+		c.d.AsyncCalls = append(c.d.AsyncCalls, id)
+	}
+	for _, child := range c.children[id] {
+		if !child.Detached {
+			c.recordAsyncCalls(child.ID)
+		}
+	}
+}
+
+func (c *compiler) recordInferredJoin(id string) {
+	if !c.inferredSeen[id] {
+		c.inferredSeen[id] = true
+		c.d.InferredJoins = append(c.d.InferredJoins, id)
+	}
+}
+
+func (c *compiler) recordAlignment(id string, offset int64) {
+	if c.d.AlignedServers == nil {
+		c.d.AlignedServers = map[string]int64{}
+	}
+	c.d.AlignedServers[id] = offset
+}
+
+func (c *compiler) canFitWithin(s Span, capDur int64) bool {
+	limit := s.Start + capDur
+	for _, ch := range c.children[s.ID] {
+		if ch.Detached || ch.Kind == "CONSUMER" {
+			continue
+		}
+		if ch.End > limit && ch.Join == "" {
+			return false
+		}
+	}
+	return true
+}
+
 func (d DAG) ScenarioReason(r Record, rules map[EdgeKey]Match) string {
-	if d.Reason != "" || len(d.UncertainCalls) == 0 {
+	return d.ScenarioReasonWithOptions(r, rules, false)
+}
+
+func (d DAG) ScenarioReasonWithOptions(r Record, rules map[EdgeKey]Match, strictAsync bool) string {
+	if d.Reason != "" {
 		return d.Reason
 	}
 	for _, call := range r.Calls {
 		if rules[Key(call)].NS > 0 {
-			i := sort.SearchStrings(d.UncertainCalls, call.ID)
-			if i < len(d.UncertainCalls) && d.UncertainCalls[i] == call.ID {
-				return "uncertain-response-dependency"
+			if len(d.UncertainCalls) > 0 {
+				i := sort.SearchStrings(d.UncertainCalls, call.ID)
+				if i < len(d.UncertainCalls) && d.UncertainCalls[i] == call.ID {
+					return "uncertain-response-dependency"
+				}
+			}
+			if strictAsync && len(d.AsyncCalls) > 0 {
+				i := sort.SearchStrings(d.AsyncCalls, call.ID)
+				if i < len(d.AsyncCalls) && d.AsyncCalls[i] == call.ID {
+					return "uncertain-response-dependency"
+				}
 			}
 		}
 	}
@@ -227,6 +332,9 @@ func (d DAG) ScenarioReason(r Record, rules map[EdgeKey]Match) string {
 }
 
 func (c *compiler) span(x Span, pred []int) (int, error) {
+	if end, ok := c.capped[x.ID]; ok {
+		x.End = end
+	}
 	first := c.node(x, "start", 0, pred, "")
 	at := first
 	cursor := x.Start
@@ -242,30 +350,57 @@ func (c *compiler) span(x Span, pred []int) (int, error) {
 		}
 		return a.Start < b.Start
 	})
+	root := c.r.Spans[c.r.Root]
+	xDur := x.End - x.Start
 	children := make([]Span, 0, len(candidates))
 	for _, s := range candidates {
 		if s.Detached {
 			continue
 		}
-		root := c.r.Spans[c.r.Root]
-		if s.Service == x.Service && s.Service == root.Service && !strings.HasSuffix(s.Service, "/") &&
+		if c.revision >= 6 && s.Kind == "CONSUMER" && root.Kind != "CONSUMER" {
+			c.recordAsyncBranch(s.ID, "async-consumer")
+			continue
+		}
+		if c.revision < 6 && s.Service == x.Service && s.Service == root.Service && !strings.HasSuffix(s.Service, "/") &&
 			s.Start >= x.Start && s.Start < x.End && s.End > root.End && s.Join == "" {
 			c.d.Overrunning = append(c.d.Overrunning, s.ID)
 			c.recordUncertainCalls(s.ID)
 			continue
 		}
-		// With a unique synchronous RPC pair and no competing child, total
-		// transport overhead is client duration minus server duration. Align
-		// only the parent-local scheduling interval; recurse in the server clock.
-		if c.revision >= 5 && call.Paired && call.Server == s.ID && x.Service != s.Service &&
+		if c.revision >= 6 {
+			sDur := s.End - s.Start
+			if x.Service != s.Service && (s.Kind == "SERVER" || (call.Paired && call.Server == s.ID)) && (s.Start < x.Start || s.End > x.End) {
+				if sDur <= xDur {
+					start := max(x.Start, min(s.Start, x.End-sDur))
+					c.recordAlignment(s.ID, start-s.Start)
+					s.Start, s.End = start, start+sDur
+				} else if excess := sDur - xDur; excess <= max(int64(10e6), xDur/5) && c.canFitWithin(s, xDur) {
+					c.recordAlignment(s.ID, x.Start-s.Start)
+					c.capped[s.ID] = s.Start + xDur
+					s.Start, s.End = x.Start, x.End
+				}
+			} else if x.Service == s.Service && (s.Start < x.Start || s.End > x.End) && sDur <= xDur &&
+				max(int64(0), x.Start-s.Start) <= 2e6 && max(int64(0), s.End-x.End) <= 2e6 {
+				start := max(x.Start, min(s.Start, x.End-sDur))
+				c.recordAlignment(s.ID, start-s.Start)
+				s.Start, s.End = start, start+sDur
+			}
+			if s.Kind != "SERVER" && !(call.Paired && call.Server == s.ID) && s.Start >= x.Start && s.Start < x.End && s.End > x.End && s.Join == "" {
+				if s.Service == x.Service && s.Service == root.Service && !strings.HasSuffix(s.Service, "/") && s.End > root.End {
+					c.d.Overrunning = append(c.d.Overrunning, s.ID)
+				}
+				c.recordAsyncBranch(s.ID, "overrunning-async")
+				continue
+			}
+		} else if c.revision >= 5 && call.Paired && call.Server == s.ID && x.Service != s.Service &&
 			len(candidates) == 1 && len(s.Links) == 0 && (s.Start < x.Start || s.End > x.End) &&
 			s.End-s.Start <= x.End-x.Start {
+			// With a unique synchronous RPC pair and no competing child, total
+			// transport overhead is client duration minus server duration. Align
+			// only the parent-local scheduling interval; recurse in the server clock.
 			start := max(x.Start, min(s.Start, x.End-(s.End-s.Start)))
 			offset := start - s.Start
-			if c.d.AlignedServers == nil {
-				c.d.AlignedServers = map[string]int64{}
-			}
-			c.d.AlignedServers[s.ID] = offset
+			c.recordAlignment(s.ID, offset)
 			s.Start, s.End = start, start+(s.End-s.Start)
 		}
 		if s.Start < x.Start || s.End > x.End {
@@ -283,7 +418,7 @@ func (c *compiler) span(x Span, pred []int) (int, error) {
 			}
 			return 0, fmt.Errorf("clock-boundary")
 		}
-		if s.Kind == "PRODUCER" || s.Kind == "CONSUMER" || len(s.Links) > 0 {
+		if c.revision < 6 && (s.Kind == "PRODUCER" || s.Kind == "CONSUMER" || len(s.Links) > 0) {
 			if c.revision >= 3 && s.Join == "" {
 				c.omitBranch(s.ID, "unresolved-async")
 				continue
@@ -306,7 +441,10 @@ func (c *compiler) span(x Span, pred []int) (int, error) {
 		done := []int{}
 		for _, s := range children[i:j] {
 			if j-i > 1 && s.Join != "all" {
-				return 0, fmt.Errorf("unresolved-join")
+				if c.revision < 6 {
+					return 0, fmt.Errorf("unresolved-join")
+				}
+				c.recordInferredJoin(x.ID)
 			}
 			spawn := at
 			if s.Start > a.Start {

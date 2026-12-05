@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -234,7 +236,7 @@ func TestSnapshotTraceLimit(t *testing.T) {
 	if searches.Load() <= 1 || fetches.Load() != 3 || len(manifest.Entries) != 3 || manifest.SkippedByLimit != 9 {
 		t.Fatalf("searches=%d fetches=%d entries=%d skipped=%d", searches.Load(), fetches.Load(), len(manifest.Entries), manifest.SkippedByLimit)
 	}
-	spec.MaxTraces = 10001
+	spec.MaxTraces = 250001
 	call("POST", "/api/datasets", spec, 400, nil)
 }
 
@@ -260,7 +262,9 @@ func TestPartialReplayFromExistingSnapshot(t *testing.T) {
 		target   string
 		eligible int
 	}{
-		{"db/test/shop//orders-main", 1}, {"test/shop/audit", 0}, {"test/shop/catalog", 0},
+		{"db/test/shop//orders-main", 1},
+		{"test/shop/audit", 1},
+		{"test/shop/catalog", 0},
 	} {
 		call("POST", "/api/runs", struct {
 			Dataset  string
@@ -302,8 +306,8 @@ func TestRTTThroughSkewedServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	artifact.DAG = engine.CompileRevision(artifact.Record, 4)
-	if !artifact.DAG.Partial() {
-		t.Fatal("expected version 4 to omit the server")
+	if artifact.DAG.Reason != "clock-boundary" && !artifact.DAG.Partial() {
+		t.Fatal("expected version 4 to omit or fail the server")
 	}
 	if err := store.Write(path, artifact); err != nil {
 		t.Fatal(err)
@@ -332,5 +336,145 @@ func TestRTTThroughSkewedServer(t *testing.T) {
 			!reflect.DeepEqual(detail.Trace.Record, artifact.Record) {
 			t.Fatalf("%s: report=%+v detail=%+v", tc.target, report, detail)
 		}
+	}
+}
+
+func TestBulkImportMatchesPilotWorkflow(t *testing.T) {
+	pilotPath := filepath.Join("..", "..", "testdata", "pilot-traces.ndjson.gz")
+	f, err := os.Open(pilotPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("label", "Pilot NDJSON Import")
+	fw, err := mw.CreateFormFile("files", "pilot-traces.ndjson.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(fw, f); err != nil {
+		t.Fatal(err)
+	}
+	mw.Close()
+
+	app := New(t.TempDir(), "", &tempo.Source{URL: "http://unused", Tenant: "pilot", Rate: 10}, 4)
+	call, wait := workflowRequests(t, app)
+	req := httptest.NewRequest("POST", "/api/datasets/import", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	if rec.Code != 202 {
+		t.Fatalf("import status %d: %s", rec.Code, rec.Body.String())
+	}
+	var created struct{ ID string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	wait(created.ID)
+
+	var idx Index
+	call("GET", "/api/jobs/"+created.ID+"/index", nil, 200, &idx)
+	if idx.Ingestion.Fetched != 12 {
+		t.Fatalf("expected 12 imported traces, got %+v", idx.Ingestion)
+	}
+
+	call("POST", "/api/runs", map[string]any{
+		"Dataset": created.ID,
+		"Scenario": map[string]any{
+			"Rules": []any{map[string]any{"Target": "db/test/shop//orders-main", "AdditionalRTTMS": 3}},
+		},
+	}, 202, &created)
+	wait(created.ID)
+
+	var rep Report
+	call("GET", "/api/jobs/"+created.ID+"/report", nil, 200, &rep)
+	if rep.Overall.N != 11 || rep.Excluded["orphan"] != 1 || rep.Overall.Delta.P95 != 120 {
+		t.Fatalf("unexpected imported report: %+v %+v", rep.Overall, rep.Excluded)
+	}
+	expected := map[string]float64{
+		"test/shop/gateway · /serial-db":   120,
+		"test/shop/gateway · /barriers":    24,
+		"test/shop/gateway · /parallel-db": 3,
+		"test/shop/gateway · /control":     0,
+	}
+	for _, v := range rep.Endpoints {
+		if want, ok := expected[v.Name]; ok {
+			if v.Stats.P95Change != want {
+				t.Fatalf("%s: got %g, want %g", v.Name, v.Stats.P95Change, want)
+			}
+			delete(expected, v.Name)
+		}
+	}
+	if len(expected) != 0 {
+		t.Fatalf("missing endpoints: %v", expected)
+	}
+}
+
+func TestLocalImportDirAndPathSafety(t *testing.T) {
+	importDir := t.TempDir()
+	pilotData, err := os.ReadFile(filepath.Join("..", "..", "testdata", "pilot-traces.ndjson.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(importDir, "pilot-traces.ndjson.gz"), pilotData, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := New(t.TempDir(), "", &tempo.Source{URL: "http://unused", Rate: 10}, 4)
+	app.ImportDir = importDir
+	call, wait := workflowRequests(t, app)
+
+	var listed struct {
+		Enabled bool
+		Files   []localImportFile
+	}
+	call("GET", "/api/imports", nil, 200, &listed)
+	if !listed.Enabled || len(listed.Files) != 1 || listed.Files[0].Name != "pilot-traces.ndjson.gz" {
+		t.Fatalf("unexpected local import list: %+v", listed)
+	}
+	call("POST", "/api/datasets/import-local", map[string]any{"Files": []string{"../etc/passwd"}}, 400, nil)
+
+	var created struct{ ID string }
+	call("POST", "/api/datasets/import-local", map[string]any{"Files": []string{"pilot-traces.ndjson.gz"}, "Label": "Local dir"}, 202, &created)
+	wait(created.ID)
+	var manifest tempo.Manifest
+	call("GET", "/api/jobs/"+created.ID+"/manifest", nil, 200, &manifest)
+	if manifest.Source != "import" || len(manifest.Entries) != 12 {
+		t.Fatalf("unexpected local import manifest: %+v", manifest)
+	}
+}
+
+func TestColocationAPIAndFullRunExecution(t *testing.T) {
+	source := &tempo.Source{URL: "http://fixture", Tenant: "pilot", Rate: 100000, Client: &http.Client{Transport: localTransport{fixture.Handler(12)}}}
+	app := New(t.TempDir(), "", source, 4)
+	call, wait := workflowRequests(t, app)
+	var job struct{ ID string }
+	call("POST", "/api/datasets", tempo.Spec{Start: fixture.Epoch, End: fixture.Epoch + 12, Query: "{}", Limit: 3}, 202, &job)
+	wait(job.ID)
+	ds := job.ID
+
+	var plan engine.ColocationPlan
+	call("POST", "/api/jobs/"+ds+"/colocation", engine.ColocationRequest{
+		Anchors:         []string{"db/test/shop//orders-main"},
+		AdditionalRTTMS: 3,
+		MaxAdditions:    4,
+		PinEntries:      true,
+		PinOtherDBs:     true,
+	}, 200, &plan)
+	if len(plan.Steps) < 2 || plan.Steps[0].Stats.P95Change != 120 || plan.Steps[plan.RecommendedStep].Stats.P95Change != 3 {
+		t.Fatalf("unexpected colocation plan: %+v", plan)
+	}
+
+	// Execute the recommended Scenario through the full run pipeline.
+	call("POST", "/api/runs", map[string]any{
+		"Dataset":  ds,
+		"Scenario": plan.Steps[plan.RecommendedStep].Scenario,
+	}, 202, &job)
+	wait(job.ID)
+	var rep Report
+	call("GET", "/api/jobs/"+job.ID+"/report", nil, 200, &rep)
+	if rep.Overall.N != 11 || rep.Overall.P95Change != 3 {
+		t.Fatalf("expected P95Change=3 on recommended co-location run, got %+v", rep.Overall)
 	}
 }

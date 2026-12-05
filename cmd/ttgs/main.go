@@ -68,6 +68,14 @@ func main() {
 	app := api.New(dir, env("UI_DIR", "ui/dist"), s, number("FETCH_WORKERS", 16))
 	app.CompileWorkers = number("COMPILE_WORKERS", 4)
 	app.ReplayWorkers = number("REPLAY_WORKERS", 4)
+	app.ImportDir = os.Getenv("IMPORT_DIR")
+	if maxMB := os.Getenv("MAX_IMPORT_MB"); maxMB != "" {
+		v, err := strconv.ParseInt(maxMB, 10, 64)
+		if err != nil || v < 1 {
+			log.Fatal("invalid MAX_IMPORT_MB")
+		}
+		app.MaxImportBytes = v << 20
+	}
 	if script := os.Getenv("ANALYTICS_SCRIPT"); script != "" {
 		app.Export = func(ctx context.Context, path string, j api.Job) error {
 			cmd := exec.CommandContext(ctx, "python3", script, path)

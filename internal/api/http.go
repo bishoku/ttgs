@@ -80,7 +80,7 @@ func (a *App) startDataset(r *http.Request) (any, error) {
 	if s.Limit == 0 {
 		s.Limit = 1000
 	}
-	if s.Start < 0 || s.End > s.Start+366*86400 || s.End <= s.Start || s.Limit < 1 || s.Limit > 10000 || s.PerStratum < 0 || s.MaxTraces < 0 || s.MaxTraces > 10000 {
+	if s.Start < 0 || s.End > s.Start+366*86400 || s.End <= s.Start || s.Limit < 1 || s.Limit > 10000 || s.PerStratum < 0 || s.MaxTraces < 0 || s.MaxTraces > 250000 {
 		return nil, fail(400, "invalid UTC window or trace limit")
 	}
 	id, e := a.Start(Job{Kind: "dataset", Spec: s})
@@ -148,7 +148,7 @@ func (a *App) trace(r *http.Request) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		if reason := x.DAG.ScenarioReason(x.Record, rules); reason != "" {
+		if reason := x.DAG.ScenarioReasonWithOptions(x.Record, rules, j.Scenario.StrictAsync); reason != "" {
 			out["scenarioReason"] = reason
 		} else {
 			o := engine.Simulate(x.Record, x.DAG, rules)
@@ -231,6 +231,13 @@ func (a *App) Handler() http.Handler {
 		return map[string]bool{"connected": true}, nil
 	}))
 	m.HandleFunc("POST /api/datasets", respond(202, a.startDataset))
+	m.HandleFunc("POST /api/datasets/import", func(w http.ResponseWriter, r *http.Request) {
+		respond(202, func(req *http.Request) (any, error) {
+			return a.importDataset(w, req)
+		})(w, r)
+	})
+	m.HandleFunc("GET /api/imports", respond(200, a.listLocalImports))
+	m.HandleFunc("POST /api/datasets/import-local", respond(202, a.startLocalImport))
 	m.HandleFunc("POST /api/runs", respond(202, a.startRun))
 	m.HandleFunc("GET /api/jobs", respond(200, func(r *http.Request) (any, error) { return a.List(), nil }))
 	m.HandleFunc("GET /api/jobs/{id}", respond(200, func(r *http.Request) (any, error) { return a.load(r.PathValue("id")) }))
@@ -280,6 +287,7 @@ func (a *App) Handler() http.Handler {
 		return map[string]any{"edges": rows[:min(100, len(rows))], "hidden": max(0, len(rows)-100)}, nil
 	}))
 	m.HandleFunc("GET /api/jobs/{id}/trace/{trace}", respond(200, a.trace))
+	m.HandleFunc("POST /api/jobs/{id}/colocation", respond(200, a.colocation))
 	m.HandleFunc("GET /api/compare", respond(200, a.compare))
 	m.Handle("/", http.FileServer(http.Dir(a.UI)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
