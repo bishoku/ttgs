@@ -330,6 +330,10 @@ func TestTTGS7EnterpriseSpringHibernateKafkaRecovery(t *testing.T) {
 	if r.Quality["deduped-wrapper"] != 1 {
 		t.Fatalf("expected 1 deduped wrapper, got %+v", r.Quality)
 	}
+	d7 := CompileRevision(r, 7)
+	if d7.Reason != "" || len(d7.ReconciledSpans) < 2 {
+		t.Fatalf("expected ttgs-7 to reconcile Session.saveOrUpdate and Criteria.list, got reason=%q reconciled=%v", d7.Reason, d7.ReconciledSpans)
+	}
 	d := Compile(r)
 	if d.Reason != "" {
 		t.Fatalf("expected clean compilation, got reason=%q", d.Reason)
@@ -337,8 +341,8 @@ func TestTTGS7EnterpriseSpringHibernateKafkaRecovery(t *testing.T) {
 	if len(d.OmittedBranches) != 0 || len(d.UncertainCalls) != 0 {
 		t.Fatalf("expected zero omitted/uncertain sync branches, got omitted=%v uncertain=%v", d.OmittedBranches, d.UncertainCalls)
 	}
-	if len(d.ReconciledSpans) < 2 {
-		t.Fatalf("expected Session.saveOrUpdate and Criteria.list children reconciled, got %v", d.ReconciledSpans)
+	if d.CollapsedInternal != 2 {
+		t.Fatalf("expected 2 same-service INTERNAL wrappers collapsed (Session.saveOrUpdate, Criteria.list), got %d", d.CollapsedInternal)
 	}
 	if d.AlignedServers["0000000000000005"] == 0 {
 		t.Fatalf("expected cross-service INTERNAL CustomerController to be clock-aligned, got %v", d.AlignedServers)
@@ -372,4 +376,129 @@ func TestTTGS7EnterpriseSpringHibernateKafkaRecovery(t *testing.T) {
 	if oMult.Simulated.NS != 324e6 {
 		t.Fatalf("expected 306ms -> 324ms (+18ms with 2x multiplier), got %d", oMult.Simulated.NS)
 	}
+}
+
+func TestTTGS8SmartInternalSpanCollapse(t *testing.T) {
+	base := fixture.Epoch * 1e9
+
+	t.Run("deep_chain_cross_service_and_overrunning_async", func(t *testing.T) {
+		tid := "000000000000000000000000000000c1"
+		tr := model.Trace{
+			Batches: []model.Batch{
+				{
+					Resource: model.Resource{Attributes: []model.Attr{
+						model.A("service.name", "retail-mobile"),
+						model.A("service.namespace", "retailmobile"),
+					}},
+					Scopes: []model.Scope{{Spans: []model.WireSpan{
+						// Root SERVER [0, 200]
+						{Trace: tid, ID: "0000000000000001", Name: "/mrt/login.json", Kind: "SPAN_KIND_SERVER", Start: base, End: base + 200e6, Attributes: []model.Attr{model.A("http.route", "/mrt/login.json")}},
+						// Deep 5-layer Spring/Hibernate INTERNAL chain with broken Hibernate wrapper end (40ms < db1 45ms)
+						{Trace: tid, ID: "0000000000000002", Parent: "0000000000000001", Name: "DispatcherServlet", Kind: "SPAN_KIND_INTERNAL", Start: base + 2e6, End: base + 195e6},
+						{Trace: tid, ID: "0000000000000003", Parent: "0000000000000002", Name: "SecurityFilter", Kind: "SPAN_KIND_INTERNAL", Start: base + 3e6, End: base + 194e6},
+						{Trace: tid, ID: "0000000000000004", Parent: "0000000000000003", Name: "LoginController", Kind: "SPAN_KIND_INTERNAL", Start: base + 5e6, End: base + 190e6},
+						{Trace: tid, ID: "0000000000000005", Parent: "0000000000000004", Name: "@Transactional", Kind: "SPAN_KIND_INTERNAL", Start: base + 8e6, End: base + 42e6},
+						{Trace: tid, ID: "0000000000000006", Parent: "0000000000000005", Name: "Session.saveOrUpdate", Kind: "SPAN_KIND_INTERNAL", Start: base + 10e6, End: base + 40e6},
+						{Trace: tid, ID: "0000000000000007", Parent: "0000000000000006", Name: "SELECT", Kind: "SPAN_KIND_CLIENT", Start: base + 11e6, End: base + 45e6, Attributes: []model.Attr{model.A("db.system.name", "oracle"), model.A("db.namespace", "internet.world")}},
+						// Outbound POST to customer [50, 140]
+						{Trace: tid, ID: "0000000000000008", Parent: "0000000000000004", Name: "POST", Kind: "SPAN_KIND_CLIENT", Start: base + 50e6, End: base + 140e6, Attributes: []model.Attr{model.A("peer.service", "customer")}},
+						// Genuine @Async overrunning INTERNAL [150, 260] (> 200ms root), wrapping a DB call that finishes at 185ms (< 200ms)!
+						// Rule 3 MUST preserve AsyncAuditTask so dbAsync stays isolated and does NOT add to foreground!
+						{Trace: tid, ID: "0000000000000009", Parent: "0000000000000004", Name: "AsyncAuditTask", Kind: "SPAN_KIND_INTERNAL", Start: base + 150e6, End: base + 260e6},
+						{Trace: tid, ID: "0000000000000010", Parent: "0000000000000009", Name: "INSERT", Kind: "SPAN_KIND_CLIENT", Start: base + 155e6, End: base + 185e6, Attributes: []model.Attr{model.A("db.system.name", "oracle"), model.A("db.namespace", "internet.world")}},
+						// Pure leaf INTERNAL (JSON serialization) [180, 190]
+						{Trace: tid, ID: "0000000000000011", Parent: "0000000000000004", Name: "Jackson.writeValue", Kind: "SPAN_KIND_INTERNAL", Start: base + 180e6, End: base + 190e6},
+					}}},
+				},
+				{
+					Resource: model.Resource{Attributes: []model.Attr{
+						model.A("service.name", "customer"),
+						model.A("service.namespace", "retailmobile"),
+					}},
+					Scopes: []model.Scope{{Spans: []model.WireSpan{
+						// Rule 2 MUST preserve cross-service INTERNAL entry (-35ms skewed)
+						{Trace: tid, ID: "0000000000000012", Parent: "0000000000000008", Name: "CustomerController", Kind: "SPAN_KIND_INTERNAL", Start: base + 15e6, End: base + 100e6},
+						// Same-service Hibernate wrapper inside customer -> collapsed
+						{Trace: tid, ID: "0000000000000013", Parent: "0000000000000012", Name: "Criteria.list", Kind: "SPAN_KIND_INTERNAL", Start: base + 25e6, End: base + 26e6},
+						{Trace: tid, ID: "0000000000000014", Parent: "0000000000000013", Name: "SELECT", Kind: "SPAN_KIND_CLIENT", Start: base + 25e6, End: base + 55e6, Attributes: []model.Attr{model.A("db.system.name", "oracle"), model.A("db.namespace", "internet.world")}},
+					}}},
+				},
+			},
+		}
+		r := Normalize(tr)
+		d := Compile(r)
+		if d.Reason != "" {
+			t.Fatalf("expected clean compilation, got reason=%q", d.Reason)
+		}
+		if len(d.OmittedBranches) != 0 || len(d.UncertainCalls) != 0 {
+			t.Fatalf("expected zero omitted/uncertain branches, got omitted=%v uncertain=%v", d.OmittedBranches, d.UncertainCalls)
+		}
+		// 5-layer chain (2,3,4,5,6) + Jackson leaf (11) + remote Criteria.list (13) = 7 collapsed
+		if d.CollapsedInternal != 7 {
+			t.Fatalf("expected 7 collapsed INTERNAL spans, got %d", d.CollapsedInternal)
+		}
+		if d.AlignedServers["0000000000000012"] == 0 {
+			t.Fatalf("expected cross-service CustomerController preserved and aligned, got %v", d.AlignedServers)
+		}
+		if d.AsyncBranches["0000000000000009"] != "overrunning-async" {
+			t.Fatalf("expected AsyncAuditTask preserved as overrunning-async, got %v", d.AsyncBranches)
+		}
+		dbTarget := "db//retailmobile//internet.world"
+		m := map[EdgeKey]*Edge{}
+		Catalog(m, r)
+		compiled, err := CompileRules(Scenario{Rules: []Rule{{Target: dbTarget, AdditionalRTTMS: 3}}}, Edges(m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := Simulate(r, d, compiled)
+		// 2 foreground DB calls (7, 14) -> +6ms; 1 async DB call (10) -> AsyncHits[0] == 1, +0ms foreground
+		if o.Baseline.NS != 200e6 || o.Simulated.NS != 206e6 || o.Hits[0] != 2 || o.AsyncHits[0] != 1 {
+			t.Fatalf("expected 200ms -> 206ms (hits=2, asyncHits=1), got %d -> %d hits=%v asyncHits=%v", o.Baseline.NS, o.Simulated.NS, o.Hits, o.AsyncHits)
+		}
+	})
+
+	t.Run("parallel_fork_with_sequential_calls_preserved", func(t *testing.T) {
+		tid := "000000000000000000000000000000c2"
+		tr := model.Trace{
+			Batches: []model.Batch{{
+				Resource: model.Resource{Attributes: []model.Attr{
+					model.A("service.name", "orders"),
+					model.A("service.namespace", "shop"),
+				}},
+				Scopes: []model.Scope{{Spans: []model.WireSpan{
+					// Root SERVER [0, 100]
+					{Trace: tid, ID: "0000000000000001", Name: "/checkout", Kind: "SPAN_KIND_SERVER", Start: base, End: base + 100e6, Attributes: []model.Attr{model.A("http.route", "/checkout")}},
+					// Parallel fork branch A [10, 60] containing 2 sequential DB calls (db1 [10,30] -> db2 [35,60])
+					// Rule 4 MUST preserve taskA, while collapsing inner single-call wrapper repoA!
+					{Trace: tid, ID: "0000000000000002", Parent: "0000000000000001", Name: "CompletableFuture.taskA", Kind: "SPAN_KIND_INTERNAL", Start: base + 10e6, End: base + 60e6},
+					{Trace: tid, ID: "0000000000000003", Parent: "0000000000000002", Name: "OrderRepo.load", Kind: "SPAN_KIND_INTERNAL", Start: base + 10e6, End: base + 30e6},
+					{Trace: tid, ID: "0000000000000004", Parent: "0000000000000003", Name: "SELECT", Kind: "SPAN_KIND_CLIENT", Start: base + 10e6, End: base + 30e6, Attributes: []model.Attr{model.A("db.system.name", "postgres"), model.A("db.namespace", "orders-db")}},
+					{Trace: tid, ID: "0000000000000005", Parent: "0000000000000002", Name: "UPDATE", Kind: "SPAN_KIND_CLIENT", Start: base + 35e6, End: base + 60e6, Attributes: []model.Attr{model.A("db.system.name", "postgres"), model.A("db.namespace", "orders-db")}},
+					// Overlapping sibling branch B [15, 50] calling inventory RPC
+					{Trace: tid, ID: "0000000000000006", Parent: "0000000000000001", Name: "POST /reserve", Kind: "SPAN_KIND_CLIENT", Start: base + 15e6, End: base + 50e6, Attributes: []model.Attr{model.A("peer.service", "inventory")}},
+				}}},
+			}},
+		}
+		r := Normalize(tr)
+		d := Compile(r)
+		if d.Reason != "" {
+			t.Fatalf("expected clean compilation, got reason=%q", d.Reason)
+		}
+		// Only OrderRepo.load (3) collapsed; CompletableFuture.taskA (2) preserved by Rule 4
+		if d.CollapsedInternal != 1 {
+			t.Fatalf("expected exactly 1 collapsed INTERNAL span (OrderRepo.load), got %d", d.CollapsedInternal)
+		}
+		dbTarget := "db//shop//orders-db"
+		m := map[EdgeKey]*Edge{}
+		Catalog(m, r)
+		compiled, err := CompileRules(Scenario{Rules: []Rule{{Target: dbTarget, AdditionalRTTMS: 3}}}, Edges(m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := Simulate(r, d, compiled)
+		// Because taskA was preserved, db1 and db2 stay SERIAL (+3ms + +3ms = +6ms), NOT parallel (+3ms)!
+		if o.Baseline.NS != 100e6 || o.Simulated.NS != 106e6 || o.Hits[0] != 2 {
+			t.Fatalf("expected 100ms -> 106ms (+6ms serial inside parallel fork), got %d -> %d hits=%v", o.Baseline.NS, o.Simulated.NS, o.Hits)
+		}
+	})
 }

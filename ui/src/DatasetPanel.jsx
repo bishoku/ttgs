@@ -824,6 +824,14 @@ export default function DatasetPanel({
               <small>Saat hizalanan RPC</small>
               <strong>{activeIndex.CausalStats?.["aligned-rpc"] ?? 0}</strong>
             </article>
+            {(activeIndex.CausalStats?.["collapsed-internal"] ?? 0) > 0 && (
+              <article>
+                <small>Katlanan internal</small>
+                <strong>
+                  {activeIndex.CausalStats?.["collapsed-internal"] ?? 0}
+                </strong>
+              </article>
+            )}
             {(activeIndex.CausalStats?.["reconciled-sync"] ?? 0) > 0 && (
               <article>
                 <small>Senkron zarf kurtarılan</small>

@@ -265,6 +265,14 @@ export default function Trace({ data, onClose }) {
             {d.RecoveredRoot && (
               <span className="badge status-beneficial">Kurtarılan kök</span>
             )}
+            {d.CollapsedInternal > 0 && (
+              <span
+                className="badge status-recommended"
+                title="Aynı servis içindeki ara INTERNAL sarmalayıcı span’lar katlanarak altındaki harici RPC/DB çağrıları doğrudan üst span’a bağlandı"
+              >
+                Katlanan internal ({d.CollapsedInternal})
+              </span>
+            )}
             {reconciledCount > 0 && (
               <span className="badge status-recommended">
                 Senkron kurtarılan ({reconciledCount})

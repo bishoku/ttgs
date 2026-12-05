@@ -22,7 +22,7 @@ import (
 	"ttgs/internal/tempo"
 )
 
-const Version = "ttgs-7"
+const Version = "ttgs-8"
 
 type Job struct {
 	ID, Kind, State, Error, Dataset, Engine, Tenant string
@@ -171,13 +171,18 @@ type Artifact struct {
 }
 
 // Older snapshots retain the normalized record. Re-evaluate stale engine revisions
-// or previously excluded branches under ttgs-7 without altering published runs.
+// or previously excluded branches under ttgs-8 without altering published runs.
 func (x *Artifact) refreshResponseModel(version string) {
 	switch version {
 	case Version:
 		if x.Engine != Version || x.DAG.ClockBoundary != nil || len(x.DAG.OmittedBranches) > 0 || len(x.DAG.Overrunning) > 0 || x.DAG.Reason != "" {
 			x.DAG = engine.Compile(x.Record)
 			x.Engine = Version
+		}
+	case "ttgs-7":
+		if x.Engine != "ttgs-7" || x.DAG.ClockBoundary != nil || len(x.DAG.OmittedBranches) > 0 || len(x.DAG.Overrunning) > 0 || x.DAG.Reason != "" {
+			x.DAG = engine.CompileRevision(x.Record, 7)
+			x.Engine = "ttgs-7"
 		}
 	case "ttgs-6":
 		if x.Engine != "ttgs-6" || x.DAG.ClockBoundary != nil || len(x.DAG.OmittedBranches) > 0 || len(x.DAG.Overrunning) > 0 {
@@ -335,6 +340,9 @@ func (a *App) datasetJob(ctx context.Context, j *Job, progress func(int, int)) e
 			}
 			if len(d.ReconciledSpans) > 0 {
 				index.CausalStats["reconciled-sync"]++
+			}
+			if d.CollapsedInternal > 0 {
+				index.CausalStats["collapsed-internal"]++
 			}
 			if len(d.InferredJoins) > 0 {
 				index.CausalStats["inferred-join"]++

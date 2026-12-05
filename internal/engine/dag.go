@@ -18,9 +18,10 @@ type ClockBoundary struct {
 }
 
 type DAG struct {
-	AlignedServers  map[string]int64 `json:",omitempty"`
-	ReconciledSpans map[string]int64 `json:",omitempty"`
-	Nodes           []Node
+	AlignedServers    map[string]int64 `json:",omitempty"`
+	ReconciledSpans   map[string]int64 `json:",omitempty"`
+	CollapsedInternal int              `json:",omitempty"`
+	Nodes             []Node
 	Response        int
 	Bounds          map[string]Interval
 	Observed        int64
@@ -128,7 +129,7 @@ type compiler struct {
 }
 
 func Compile(r Record) DAG {
-	return CompileRevision(r, 7)
+	return CompileRevision(r, 8)
 }
 
 // CompileRevision preserves the response model used by previously published runs.
@@ -193,6 +194,11 @@ func CompileRevision(r Record, revision int) DAG {
 			detachedSet[id] = true
 			c.recordAsyncBranch(id, "detached-root")
 		}
+	}
+	if revision >= 8 {
+		c.collapseInternalSpans(r.Root)
+		c.rebuildChildren()
+		root = c.spans[r.Root]
 	}
 	if revision >= 7 {
 		c.reconcileSyncSubtree(r.Root, r.Root)
@@ -345,6 +351,161 @@ func (c *compiler) isAsyncProducer(parent, child Span) bool {
 		return true
 	}
 	return (child.Messaging != "" || hasMessagingPrefix(child.Op)) && !c.hasSyncRPCDescendant(child.ID)
+}
+
+func (c *compiler) hasForegroundExternalCall(id string, svcRoot Span, rootTol int64) bool {
+	s, ok := c.spans[id]
+	if !ok || s.Detached || s.Kind == "CONSUMER" {
+		return false
+	}
+	if _, isCall := c.calls[id]; isCall || s.Kind == "SERVER" {
+		return true
+	}
+	for _, ch := range c.children[id] {
+		if ch.Detached || ch.Kind == "CONSUMER" || c.isAsyncProducer(s, ch) {
+			continue
+		}
+		if ch.Service == svcRoot.Service && ch.End > svcRoot.End+rootTol && ch.Join == "" {
+			continue
+		}
+		if ch.Service != s.Service {
+			return true
+		}
+		if c.hasForegroundExternalCall(ch.ID, svcRoot, rootTol) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *compiler) collectForegroundCalls(id string, svcRoot Span, rootTol int64, out *[]Span) {
+	s, ok := c.spans[id]
+	if !ok || s.Detached || s.Kind == "CONSUMER" {
+		return
+	}
+	if _, isCall := c.calls[id]; isCall {
+		*out = append(*out, s)
+		return
+	}
+	for _, ch := range c.children[id] {
+		if ch.Detached || ch.Kind == "CONSUMER" || c.isAsyncProducer(s, ch) {
+			continue
+		}
+		if ch.Service == svcRoot.Service && ch.End > svcRoot.End+rootTol && ch.Join == "" {
+			continue
+		}
+		if ch.Service != s.Service {
+			*out = append(*out, ch)
+			continue
+		}
+		c.collectForegroundCalls(ch.ID, svcRoot, rootTol, out)
+	}
+}
+
+func (c *compiler) hasSequentialForegroundCalls(id string, svcRoot Span, rootTol int64) bool {
+	var calls []Span
+	c.collectForegroundCalls(id, svcRoot, rootTol, &calls)
+	if len(calls) < 2 {
+		return false
+	}
+	sort.Slice(calls, func(i, j int) bool {
+		if calls[i].Start == calls[j].Start {
+			return calls[i].End < calls[j].End
+		}
+		return calls[i].Start < calls[j].Start
+	})
+	minEnd := calls[0].End
+	for i := 1; i < len(calls); i++ {
+		if calls[i].Start >= minEnd {
+			return true
+		}
+		if calls[i].End < minEnd {
+			minEnd = calls[i].End
+		}
+	}
+	return false
+}
+
+func (c *compiler) overlapsForegroundExternalSibling(parent, s, svcRoot Span, rootTol int64) bool {
+	for _, sib := range c.children[parent.ID] {
+		if sib.ID == s.ID || sib.Detached || sib.Kind == "CONSUMER" || c.isAsyncProducer(parent, sib) {
+			continue
+		}
+		if sib.Service == svcRoot.Service && sib.End > svcRoot.End+rootTol && sib.Join == "" {
+			continue
+		}
+		if s.Start < sib.End && sib.Start < s.End && c.hasForegroundExternalCall(sib.ID, svcRoot, rootTol) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *compiler) collapseInternalSpans(rootID string) {
+	collapsed := map[string]bool{}
+	origParent := make(map[string]string, len(c.spans))
+	for id, sp := range c.spans {
+		origParent[id] = sp.Parent
+	}
+	var walk func(id, svcRootID string)
+	walk = func(id, svcRootID string) {
+		s, ok := c.spans[id]
+		if !ok {
+			return
+		}
+		svcRoot := c.spans[svcRootID]
+		svcDur := max(int64(1), svcRoot.End-svcRoot.Start)
+		rootTol := min(int64(5e6), max(int64(1e6), svcDur/50))
+		parent, hasParent := c.spans[s.Parent]
+
+		// Collapse same-service INTERNAL wrappers unless one of the 4 safety rules applies:
+		// 1. Root span (id == rootID)
+		// 2. Cross-service boundary or orphan (!hasParent || parent.Service != s.Service)
+		// 3. Detached, explicit join, call-bearing, or overrunning async (s.End > svcRoot.End + rootTol)
+		// 4. Multi-call parallel fork branch (overlaps foreground external sibling AND >=2 sequential calls)
+		_, isCall := c.calls[id]
+		if id != rootID &&
+			s.Kind == "INTERNAL" &&
+			!isCall &&
+			hasParent &&
+			parent.Service == s.Service &&
+			!s.Detached &&
+			s.Join == "" &&
+			s.End <= svcRoot.End+rootTol &&
+			!(c.overlapsForegroundExternalSibling(parent, s, svcRoot, rootTol) && c.hasSequentialForegroundCalls(id, svcRoot, rootTol)) {
+			collapsed[id] = true
+		}
+
+		for _, ch := range c.children[id] {
+			nextSvcRoot := svcRootID
+			if ch.Service != s.Service {
+				nextSvcRoot = ch.ID
+			}
+			walk(ch.ID, nextSvcRoot)
+		}
+	}
+	walk(rootID, rootID)
+	if len(collapsed) == 0 {
+		return
+	}
+	for id, sp := range c.spans {
+		if collapsed[id] {
+			continue
+		}
+		p := sp.Parent
+		if !collapsed[p] {
+			continue
+		}
+		for p != "" && collapsed[p] {
+			p = origParent[p]
+		}
+		sp.Parent = p
+		c.spans[id] = sp
+	}
+	for id := range collapsed {
+		delete(c.spans, id)
+	}
+	c.d.CollapsedInternal = len(collapsed)
 }
 
 func (c *compiler) windowFit(s Span, capDur int64) (int64, bool) {
