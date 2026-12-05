@@ -88,24 +88,39 @@ export function topology(el, edges, key, select) {
     view.kill();
   };
 }
-export async function dagLayout(nodes) {
+export async function dagLayout(nodes, customEdges = null) {
   const { default: ELK } = await import("elkjs/lib/elk.bundled.js");
   const elk = new ELK();
+  const children = nodes.map((n, i) => ({
+    id: String(i),
+    width: n.width || 110,
+    height: n.height || 34,
+  }));
+  const edges = customEdges
+    ? customEdges.map((e) => ({
+        id: e.id,
+        sources: e.sources,
+        targets: e.targets,
+      }))
+    : nodes.flatMap((n, i) =>
+        (n.Pred || []).map((p) => ({
+          id: p + "-" + i,
+          sources: [String(p)],
+          targets: [String(i)],
+        })),
+      );
   return elk.layout({
     id: "trace",
     layoutOptions: {
       "elk.algorithm": "layered",
       "elk.direction": "RIGHT",
-      "elk.spacing.nodeNode": "14",
+      "elk.edgeRouting": "ORTHOGONAL",
+      "elk.spacing.nodeNode": "18",
+      "elk.layered.spacing.nodeNodeBetweenLayers": "44",
+      "elk.layered.spacing.edgeNodeBetweenLayers": "20",
     },
-    children: nodes.map((n, i) => ({ id: String(i), width: 72, height: 22 })),
-    edges: nodes.flatMap((n, i) =>
-      (n.Pred || []).map((p) => ({
-        id: p + "-" + i,
-        sources: [String(p)],
-        targets: [String(i)],
-      })),
-    ),
+    children,
+    edges,
   });
 }
 export function distribution(el, s) {

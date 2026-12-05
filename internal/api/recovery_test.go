@@ -14,11 +14,11 @@ import (
 )
 
 func TestResumeRunAndCohort(t *testing.T) {
-	s := &tempo.Source{URL: "http://fixture", Rate: 100000, Client: &http.Client{Transport: localTransport{fixture.Handler(48)}}}
+	s := &tempo.Source{URL: "http://fixture", Rate: 100000, Client: &http.Client{Transport: localTransport{fixture.Handler(96)}}}
 	dir := t.TempDir()
 	a := New(dir, "", s, 4)
 	noop := func(int, int) {}
-	ds := Job{ID: "11111111111111111111111111111111", Kind: "dataset", Spec: tempo.Spec{Start: fixture.Epoch, End: fixture.Epoch + 48, Limit: 10, PerStratum: 2}}
+	ds := Job{ID: "11111111111111111111111111111111", Kind: "dataset", Spec: tempo.Spec{Start: fixture.Epoch, End: fixture.Epoch + 96, Limit: 20, PerStratum: 2}}
 	ctx := context.Background()
 	if e := a.dataset(ctx, ds, noop); e != nil {
 		t.Fatal(e)
@@ -27,14 +27,14 @@ func TestResumeRunAndCohort(t *testing.T) {
 	if e := store.Read(filepath.Join(a.dir(ds.ID), "index.json"), &idx); e != nil {
 		t.Fatal(e)
 	}
-	if idx.Coverage["sampled-out"] != 24 {
+	if idx.Coverage["sampled-out"] != 48 {
 		t.Fatal(idx.Coverage)
 	}
 	run := Job{ID: "22222222222222222222222222222222", Kind: "run", Dataset: ds.ID, Scenario: engine.Scenario{Rules: []engine.Rule{{Target: "db/test/shop//orders-main", AdditionalRTTMS: 3}}}}
 	cancelCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if e := a.run(cancelCtx, run, func(n, total int) {
-		if n >= 12 {
+		if n >= 24 {
 			cancel()
 		}
 	}); !errors.Is(e, context.Canceled) {
@@ -57,7 +57,7 @@ func TestResumeRunAndCohort(t *testing.T) {
 	}
 	first.ElapsedMS = 0
 	second.ElapsedMS = 0
-	if !reflect.DeepEqual(first, second) || first.Overall.N != 22 || first.Excluded["sampled-out"] != 24 {
+	if !reflect.DeepEqual(first, second) || first.Overall.N != 46 || first.Excluded["sampled-out"] != 48 {
 		t.Fatal("replay divergence", first, second)
 	}
 }

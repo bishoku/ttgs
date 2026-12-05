@@ -1,5 +1,10 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { DagPlot } from "./Visuals";
+import {
+  buildLogicalDag,
+  computeBaselineReplay,
+  summarizeCriticalBreakdown,
+} from "./dagModel";
 import { ms, short } from "./client";
 
 const latency = (ns) =>
@@ -46,6 +51,16 @@ function explainImpact(impact, applied, calls) {
   );
 }
 
+const STEP_STATUS_LABELS = {
+  "critical-new": "Yeni Kritik Yol",
+  "critical-both": "Kritik Yol",
+  "critical-old": "Eski Kritik Yol",
+  "barrier-critical": "Kritik Bariyer",
+  barrier: "Paralel Bariyer",
+  endpoint: "Giriş / Yanıt",
+  "parallel-slack": "Esnek Dal",
+};
+
 export default function Trace({ data, onClose }) {
   const { Record: r, DAG: d } = data.trace,
     o = data.outcome,
@@ -53,6 +68,7 @@ export default function Trace({ data, onClose }) {
   const [selected, select] = useState(r.Root);
   const [criticalOnly, setCriticalOnly] = useState(false);
   const [spanSearch, setSpanSearch] = useState("");
+  const [alignedView, setAlignedView] = useState(false);
   const dialogRef = useRef(null);
   const titleId = useId();
 
@@ -65,7 +81,6 @@ export default function Trace({ data, onClose }) {
     const handleClose = () => onClose();
     dialog.addEventListener("close", handleClose);
 
-    // Safari fallback for closedby="any" light-dismiss.
     let cleanupFallback = null;
     if (!("closedBy" in HTMLDialogElement.prototype)) {
       let pressedOutside = false;
@@ -97,40 +112,131 @@ export default function Trace({ data, onClose }) {
     };
   }, [onClose]);
 
-  const calls = new Map((r.Calls || []).map((call) => [call.ID, call]));
-  const charges = new Map(
-    (impact?.Contributions || []).map((c) => [c.Invocation, c.AddedNS]),
+  const calls = useMemo(
+    () => new Map((r.Calls || []).map((call) => [call.ID, call])),
+    [r.Calls],
   );
-  const criticalCalls = new Set(
-    (o?.Simulated.Path || [])
-      .map((i) => d.Nodes[i].Charge)
-      .filter((id) => calls.has(id)),
+  const charges = useMemo(
+    () =>
+      new Map(
+        (impact?.Contributions || []).map((c) => [c.Invocation, c.AddedNS]),
+      ),
+    [impact],
   );
-  const asyncCallSet = new Set(d.AsyncCalls || []);
-  const alignedSet = new Set(Object.keys(d.AlignedServers || {}));
-  const inferredJoinSet = new Set(d.InferredJoins || []);
+  const effectiveReplay = useMemo(
+    () => o?.Simulated || (d.Reason === "" ? computeBaselineReplay(d) : null),
+    [o, d],
+  );
+  const criticalCalls = useMemo(
+    () =>
+      new Set(
+        (effectiveReplay?.Path || [])
+          .map((i) => d.Nodes?.[i]?.Charge)
+          .filter((id) => id && calls.has(id)),
+      ),
+    [effectiveReplay, d.Nodes, calls],
+  );
+  const asyncCallSet = useMemo(() => new Set(d.AsyncCalls || []), [d.AsyncCalls]);
+  const alignedMap = d.AlignedServers || {};
+  const alignedCount = Object.keys(alignedMap).length;
+  const inferredJoinSet = useMemo(
+    () => new Set(d.InferredJoins || []),
+    [d.InferredJoins],
+  );
 
   function selectSpan(id) {
     if (!criticalCalls.has(id)) setCriticalOnly(false);
     select(id);
   }
 
-  const spans = Object.values(r.Spans).sort(
-    (a, b) => a.Start - b.Start || a.ID.localeCompare(b.ID),
+  // Compute hierarchical pre-order span tree + optional aligned timestamps.
+  const orderedSpans = useMemo(() => {
+    const all = Object.values(r.Spans || {});
+    const childrenByParent = new Map();
+    const roots = [];
+    for (const s of all) {
+      if (!s.Parent || !r.Spans[s.Parent]) {
+        roots.push(s);
+      } else {
+        if (!childrenByParent.has(s.Parent)) childrenByParent.set(s.Parent, []);
+        childrenByParent.get(s.Parent).push(s);
+      }
+    }
+    const sortByTime = (arr) =>
+      arr.sort((a, b) => a.Start - b.Start || a.ID.localeCompare(b.ID));
+    sortByTime(roots);
+    for (const list of childrenByParent.values()) sortByTime(list);
+
+    const out = [];
+    function walk(s, depth, inheritedOffset, parentAlignedStart, parentAlignedEnd) {
+      let ownOffset = inheritedOffset;
+      if (alignedMap[s.ID] !== undefined) {
+        ownOffset += alignedMap[s.ID];
+      }
+      const dispStart = alignedView ? s.Start + ownOffset : s.Start;
+      const dispEnd = alignedView ? s.End + ownOffset : s.End;
+      const rawParent = s.Parent ? r.Spans[s.Parent] : null;
+      const pStart = alignedView ? parentAlignedStart : rawParent?.Start;
+      const pEnd = alignedView ? parentAlignedEnd : rawParent?.End;
+
+      const earlyNS =
+        pStart !== undefined && dispStart < pStart ? pStart - dispStart : 0;
+      const lateNS =
+        pEnd !== undefined && dispEnd > pEnd ? dispEnd - pEnd : 0;
+
+      out.push({
+        span: s,
+        depth,
+        dispStart,
+        dispEnd,
+        earlyNS,
+        lateNS,
+      });
+      for (const ch of childrenByParent.get(s.ID) || []) {
+        const childInherited =
+          ch.Service === s.Service || alignedMap[ch.ID] !== undefined
+            ? ownOffset
+            : 0;
+        walk(ch, depth + 1, childInherited, dispStart, dispEnd);
+      }
+    }
+    for (const rootSpan of roots) walk(rootSpan, 0, 0, undefined, undefined);
+    return out;
+  }, [r.Spans, alignedMap, alignedView]);
+
+  const timeBounds = useMemo(() => {
+    if (!orderedSpans.length) return { start: 0, duration: 1 };
+    const start = Math.min(...orderedSpans.map((x) => x.dispStart));
+    const end = Math.max(...orderedSpans.map((x) => x.dispEnd));
+    return { start, duration: Math.max(1, end - start) };
+  }, [orderedSpans]);
+
+  const breakdown = useMemo(
+    () =>
+      d.Reason === "" ? summarizeCriticalBreakdown(r, d, o) : null,
+    [r, d, o],
   );
-  const start = Math.min(...spans.map((s) => s.Start)),
-    duration = Math.max(1, ...spans.map((s) => s.End - start));
-  const before = new Set(o?.Baseline.Path || []),
-    after = new Set(o?.Simulated.Path || []);
+  const logical = useMemo(
+    () => (d.Reason === "" ? buildLogicalDag(r, d, o) : { nodes: [], edges: [] }),
+    [r, d, o],
+  );
+
   const selectedSpan = r.Spans[selected];
   const selectedParent = selectedSpan && r.Spans[selectedSpan.Parent];
-  const selectedChildren = spans.filter((span) => span.Parent === selected);
+  const selectedChildren = useMemo(
+    () =>
+      Object.values(r.Spans)
+        .filter((span) => span.Parent === selected)
+        .sort((a, b) => a.Start - b.Start || a.ID.localeCompare(b.ID)),
+    [r.Spans, selected],
+  );
+
   const boundary = d.ClockBoundary;
   const child = boundary && r.Spans[boundary.Child];
   const parent = boundary && r.Spans[boundary.Parent];
 
   const q = spanSearch.trim().toLowerCase();
-  const visibleSpans = spans.filter((s) => {
+  const visibleSpans = orderedSpans.filter(({ span: s }) => {
     if (criticalOnly && !criticalCalls.has(s.ID)) return false;
     if (q) {
       const target = calls.get(s.ID)?.Target || "";
@@ -139,6 +245,9 @@ export default function Trace({ data, onClose }) {
     }
     return true;
   });
+
+  const before = new Set(o?.Baseline.Path || []);
+  const after = new Set(o?.Simulated.Path || []);
 
   return (
     <dialog ref={dialogRef} closedby="any" aria-labelledby={titleId}>
@@ -151,9 +260,9 @@ export default function Trace({ data, onClose }) {
             {d.RecoveredRoot && (
               <span className="badge status-beneficial">Kurtarılan kök</span>
             )}
-            {alignedSet.size > 0 && (
+            {alignedCount > 0 && (
               <span className="badge status-recommended">
-                Saat hizalanan ({alignedSet.size})
+                Saat hizalanan ({alignedCount})
               </span>
             )}
             {inferredJoinSet.size > 0 && (
@@ -172,6 +281,7 @@ export default function Trace({ data, onClose }) {
           Kapat
         </button>
       </header>
+
       {data.scenario && <p>Senaryo · {data.scenario}</p>}
       {data.selection && data.selection !== r.Endpoint && (
         <p>Seçilen sonuç · {data.selection}</p>
@@ -187,10 +297,13 @@ export default function Trace({ data, onClose }) {
           "Gözlenen istek süresi · " +
           latency(d.Observed) +
           ". Hedeflenen dal için yanıtın ne kadar beklediği belirlenemedi."
+        ) : d.Reason === "" ? (
+          <strong>Gözlenen baseline süresi · {latency(d.Observed)}</strong>
         ) : (
           "Dışlama · " + d.Reason
         )}
       </p>
+
       {data.clockBoundaryResolved && (
         <p>
           Bu dışlama önceki hesaptan. Güncel motor bu trace’i modelleyebiliyor.
@@ -198,10 +311,10 @@ export default function Trace({ data, onClose }) {
         </p>
       )}
       {child && parent && (
-        <div>
+        <div className="notice-box warn">
           <p>
-            Alt span, doğrudan üst span’ın kayıtlı zaman aralığının dışına
-            taşıyor.
+            <strong>Saat sınırı uyarısı:</strong> Alt span, doğrudan üst span’ın
+            kayıtlı zaman aralığının dışına taşıyor.
           </p>
           <p>
             Alt span{" "}
@@ -212,17 +325,11 @@ export default function Trace({ data, onClose }) {
             <button type="button" onClick={() => selectSpan(parent.ID)}>
               {short(parent.Service)} · {parent.Op}
             </button>
+            {boundary.StartsEarlyNS > 0 &&
+              ` · ${latency(boundary.StartsEarlyNS)} erken başladı`}
+            {boundary.EndsLateNS > 0 &&
+              ` · ${latency(boundary.EndsLateNS)} geç bitti`}
           </p>
-          <ul>
-            {boundary.StartsEarlyNS > 0 && (
-              <li>
-                Alt span {latency(boundary.StartsEarlyNS)} daha erken başladı.
-              </li>
-            )}
-            {boundary.EndsLateNS > 0 && (
-              <li>Alt span {latency(boundary.EndsLateNS)} daha geç bitti.</li>
-            )}
-          </ul>
         </div>
       )}
       {Object.entries(d.OmittedBranches || {}).map(([id, reason]) => (
@@ -252,22 +359,146 @@ export default function Trace({ data, onClose }) {
               : "Üst işlem yanıt döndükten sonra kapanan arka plan dalı izole edildi."}
         </p>
       ))}
-      {Object.keys(d.AlignedServers || {}).map((id) => (
+      {Object.keys(alignedMap).map((id) => (
         <p key={id}>
           <button type="button" onClick={() => selectSpan(id)}>
-            {short(r.Spans[id].Service)} · {r.Spans[id].Op}
+            {short(r.Spans[id]?.Service)} · {r.Spans[id]?.Op || id}
           </button>{" "}
-          için istemci ve sunucu süreleri kendi saatlerinden hesaplandı. Model,
-          sunucu işlemini eşleşen istemci çağrısının içine yerleştirdi.
+          için ham saat kayması ({alignedMap[id] >= 0 ? "+" : ""}
+          {latency(alignedMap[id])}) eşleşen istemci çağrısı içine hizalandı.
         </p>
       ))}
       {data.scenario && impact && (
-        <p>{explainImpact(impact, o.Applied, calls)}</p>
+        <p className="impact-story">{explainImpact(impact, o.Applied, calls)}</p>
       )}
       <small>
         Trace · <code>{r.Trace}</code>
       </small>
-      <h3>Waterfall · gözlenen süreler</h3>
+
+      {breakdown && (
+        <div className="breakdown-box">
+          <h3>Kritik yol süre kırılımı</h3>
+          <div className="breakdown-bar" role="img" aria-label="Kritik yol süre dağılımı">
+            {breakdown.localPct > 0 && (
+              <span
+                className="seg-local"
+                style={{ width: breakdown.localPct + "%" }}
+                title={`Yerel işlem: ${latency(breakdown.localNS)}`}
+              />
+            )}
+            {breakdown.rpcPct > 0 && (
+              <span
+                className="seg-rpc"
+                style={{ width: breakdown.rpcPct + "%" }}
+                title={`Servisler arası RPC: ${latency(breakdown.rpcNS)}`}
+              />
+            )}
+            {breakdown.dbPct > 0 && (
+              <span
+                className="seg-db"
+                style={{ width: breakdown.dbPct + "%" }}
+                title={`Veritabanı: ${latency(breakdown.dbNS)}`}
+              />
+            )}
+            {breakdown.addedPct > 0 && (
+              <span
+                className="seg-rtt"
+                style={{ width: breakdown.addedPct + "%" }}
+                title={`Senaryo ek RTT: ${latency(breakdown.addedNS)}`}
+              />
+            )}
+          </div>
+          <div className="breakdown-legend">
+            <span>
+              <i className="swatch seg-local" /> Yerel işlem:{" "}
+              <strong>{latency(breakdown.localNS)}</strong> ({ms(breakdown.localPct)}%)
+            </span>
+            <span>
+              <i className="swatch seg-rpc" /> Servisler arası RPC:{" "}
+              <strong>{latency(breakdown.rpcNS)}</strong> ({ms(breakdown.rpcPct)}%)
+            </span>
+            <span>
+              <i className="swatch seg-db" /> Veritabanı:{" "}
+              <strong>{latency(breakdown.dbNS)}</strong> ({ms(breakdown.dbPct)}%)
+            </span>
+            {breakdown.addedNS > 0 && (
+              <span>
+                <i className="swatch seg-rtt" /> Senaryo ek RTT:{" "}
+                <strong>+{latency(breakdown.addedNS)}</strong> ({ms(breakdown.addedPct)}%)
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {d.Reason === "" && d.Nodes?.length > 0 && (
+        <>
+          <h3>Execution DAG · yürütme akışı ve kritik yol</h3>
+          <DagPlot
+            record={r}
+            dag={d}
+            outcome={o}
+            selected={selected}
+            select={selectSpan}
+          />
+          {logical.nodes.length > 0 && (
+            <div className="table-wrapper scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Adım</th>
+                    <th>Servis / Hedef</th>
+                    <th>İşlem</th>
+                    <th className="num">Baseline (ms)</th>
+                    <th className="num">Ek RTT (ms)</th>
+                    <th className="num">Senaryo (ms)</th>
+                    <th className="num">Slack (ms)</th>
+                    <th>Durum</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {logical.nodes.map((ln, idx) => (
+                    <tr
+                      key={ln.id}
+                      className={selected === ln.spanId ? "selected" : ""}
+                      onClick={() => selectSpan(ln.spanId)}
+                    >
+                      <td className="num">{idx + 1}</td>
+                      <td>
+                        <strong>{ln.title}</strong>
+                      </td>
+                      <td>{ln.subtitle}</td>
+                      <td className="num">{ms(ln.baseNS / 1e6)}</td>
+                      <td className="num">
+                        {ln.addNS !== 0 ? `+${ms(ln.addNS / 1e6)}` : "—"}
+                      </td>
+                      <td className="num">{ms(ln.simNS / 1e6)}</td>
+                      <td className="num">{ms(ln.slackNS / 1e6)}</td>
+                      <td>
+                        <span
+                          className={`badge ${
+                            ln.status === "critical-new"
+                              ? "state-failed"
+                              : ln.isCrit
+                                ? "status-recommended"
+                                : ln.status === "critical-old"
+                                  ? "status-beneficial"
+                                  : ""
+                          }`}
+                        >
+                          {STEP_STATUS_LABELS[ln.status] || ln.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      <h3>Waterfall · zaman çizelgesi ve saat uyumu</h3>
       <div className="waterfall-toolbar">
         <input
           type="search"
@@ -276,6 +507,17 @@ export default function Trace({ data, onClose }) {
           aria-label="Waterfall span ara"
           onChange={(e) => setSpanSearch(e.target.value)}
         />
+        {alignedCount > 0 && (
+          <button
+            type="button"
+            aria-pressed={alignedView}
+            onClick={() => setAlignedView(!alignedView)}
+          >
+            {alignedView
+              ? "Ham kayıtlı saatleri göster"
+              : "Hizalanmış model saatlerini göster"}
+          </button>
+        )}
         {criticalCalls.size > 0 && (
           <button
             type="button"
@@ -295,10 +537,12 @@ export default function Trace({ data, onClose }) {
         )}
       </div>
       <div className="scroll waterfall">
-        {visibleSpans.map((s) => {
+        {visibleSpans.map(({ span: s, depth, dispStart, dispEnd, earlyNS, lateNS }) => {
           const isCritical = criticalCalls.has(s.ID);
-          const isAsync = asyncCallSet.has(s.ID) || Boolean(d.AsyncBranches?.[s.ID]);
-          const isAligned = alignedSet.has(s.ID);
+          const isAsync =
+            asyncCallSet.has(s.ID) || Boolean(d.AsyncBranches?.[s.ID]);
+          const isAligned = alignedMap[s.ID] !== undefined;
+          const hasSkew = earlyNS > 0 || lateNS > 0;
           return (
             <button
               type="button"
@@ -306,7 +550,8 @@ export default function Trace({ data, onClose }) {
               className={selected === s.ID ? "active" : ""}
               onClick={() => select(s.ID)}
             >
-              <span>
+              <span style={{ paddingLeft: `${Math.min(depth, 6) * 12}px` }}>
+                {depth > 0 && <small className="tree-branch">└</small>}
                 {short(s.Service)} · {s.Op}
                 {isCritical && (
                   <small className="badge status-recommended">Kritik</small>
@@ -316,6 +561,16 @@ export default function Trace({ data, onClose }) {
                 )}
                 {isAsync && (
                   <small className="badge status-neutral">Async</small>
+                )}
+                {earlyNS > 0 && (
+                  <small className="badge state-failed">
+                    Erken -{ms(earlyNS / 1e6)} ms
+                  </small>
+                )}
+                {lateNS > 0 && (
+                  <small className="badge state-failed">
+                    {isAsync ? "Taşma" : "Geç"} +{ms(lateNS / 1e6)} ms
+                  </small>
                 )}
                 {criticalOnly &&
                   calls.has(s.ID) &&
@@ -327,12 +582,24 @@ export default function Trace({ data, onClose }) {
               <i>
                 <b
                   className={
-                    isCritical ? "bar-critical" : isAsync ? "bar-async" : ""
+                    hasSkew
+                      ? "bar-skew"
+                      : isCritical
+                        ? "bar-critical"
+                        : isAsync
+                          ? "bar-async"
+                          : ""
                   }
                   style={{
-                    left: ((s.Start - start) / duration) * 100 + "%",
+                    left:
+                      ((dispStart - timeBounds.start) / timeBounds.duration) *
+                        100 +
+                      "%",
                     width:
-                      Math.max(0.4, ((s.End - s.Start) / duration) * 100) + "%",
+                      Math.max(
+                        0.4,
+                        ((dispEnd - dispStart) / timeBounds.duration) * 100,
+                      ) + "%",
                   }}
                 />
               </i>
@@ -341,6 +608,7 @@ export default function Trace({ data, onClose }) {
           );
         })}
       </div>
+
       {selectedSpan && (
         <div className="span-relations">
           <h3>Seçili span ve bağlantıları</h3>
@@ -394,16 +662,12 @@ export default function Trace({ data, onClose }) {
           )}
         </div>
       )}
+
       {o && (
-        <>
-          <h3>Yanıt modelinin yürütme grafı</h3>
-          <DagPlot
-            nodes={d.Nodes}
-            before={before}
-            after={after}
-            selected={selected}
-            select={selectSpan}
-          />
+        <details>
+          <summary>
+            Gelişmiş: Ham derleyici segmentleri ({d.Nodes.length} düğüm)
+          </summary>
           <div className="scroll table-wrapper">
             <table>
               <thead>
@@ -440,7 +704,7 @@ export default function Trace({ data, onClose }) {
               </tbody>
             </table>
           </div>
-        </>
+        </details>
       )}
     </dialog>
   );

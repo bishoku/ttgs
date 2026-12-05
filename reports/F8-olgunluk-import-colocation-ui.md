@@ -34,7 +34,10 @@
 - **Sekmeler ve Aktif Snapshot Çubuğu ([main.jsx](file:///Users/barishoku/devel/ttgs/ui/src/main.jsx), [style.css](file:///Users/barishoku/devel/ttgs/ui/src/style.css)):** 4 sekme (`Veri seti`, `Topoloji`, `Simülasyon`, `Birlikte taşıma`), `EventSource` canlı SSE ilerleme takibi, aktif snapshot özet çubuğu.
 - **Veri Seti Ekranı ([DatasetPanel.jsx](file:///Users/barishoku/devel/ttgs/ui/src/DatasetPanel.jsx)):** Tempo ve Toplu Dosya İçe Aktar sekmeleri, sürükle-bırak yükleme progress çubuğu, `IMPORT_DIR` listesi, nedensellik kazanım kartları (`aligned-rpc`, `inferred-join`, `async-isolated`, `recovered-root`).
 - **Topoloji ve Simülasyon ([Topology.jsx](file:///Users/barishoku/devel/ttgs/ui/src/Topology.jsx), [ScenarioEditor.jsx](file:///Users/barishoku/devel/ttgs/ui/src/ScenarioEditor.jsx), [SortableTable.jsx](file:///Users/barishoku/devel/ttgs/ui/src/SortableTable.jsx)):** Düğüm arama/tür filtresi, doğrudan simülasyon/birlikte taşıma aksiyonları, 3 modlu senaryo editörü (`Hedef/Bağlantı`, `DC Taşıma`, `JSON`), `StrictAsync` seçeneği, sabit başlıklı sıralanabilir/filtrelenebilir tablolar ve yan yana A/B endpoint karşılaştırma tablosu.
-- **Birlikte Taşıma ve Trace İnceleme ([ColocationAdvisor.jsx](file:///Users/barishoku/devel/ttgs/ui/src/ColocationAdvisor.jsx), [Trace.jsx](file:///Users/barishoku/devel/ttgs/ui/src/Trace.jsx)):** Adım adım taşıma eğrisi + tek tıkla tam simülasyon, servis coupling tablosu, `showModal()` + `closedby="any"` (+ Safari pointer fallback) ve waterfall span arama/rozetleri.
+- **Birlikte Taşıma ve Trace İnceleme ([ColocationAdvisor.jsx](file:///Users/barishoku/devel/ttgs/ui/src/ColocationAdvisor.jsx), [Trace.jsx](file:///Users/barishoku/devel/ttgs/ui/src/Trace.jsx), [dagModel.js](file:///Users/barishoku/devel/ttgs/ui/src/dagModel.js), [Visuals.jsx](file:///Users/barishoku/devel/ttgs/ui/src/Visuals.jsx), [visualizations.js](file:///Users/barishoku/devel/ttgs/ui/visuals/visualizations.js)):** Adım adım taşıma eğrisi + tek tıkla tam simülasyon, servis coupling tablosu, `showModal()` + `closedby="any"` (+ Safari pointer fallback); mantıksal Execution DAG akış kartları (ardışık seri çağrı özetleme, kritik yol/yeni kritik yol/eski kritik yol/slack renk ve ok vurguları, ham derleyici düğümlerine geçiş), kritik yol süre kırılımı çubuğu (`Yerel`, `RPC`, `DB`, `Ek RTT`) ve hiyerarşik Waterfall üzerinde saat kayması (`Erken`/`Geç`/`Taşma` rozetleri + `Ham Kayıtlı Saatler` / `Hizalanmış Model Saatleri` geçişi).
+
+### E. Zenginleştirilmiş Mock Trace Veri Seti (24 Senaryo)
+- `internal/fixture/fixture.go` ve `testdata/pilot-traces.ndjson.gz` ilk 12 pilot şekli korunarak 24 senaryoya genişletildi: `skew-early-server`, `skew-late-server`, `skew-server-flush`, `skew-multihop-chain`, `jitter-local-overlap`, `unannotated-parallel`, `async-kafka-consumer`, `async-overrun-root`, `async-overrun-nested`, `async-detached-root`, `recovered-gateway-root` ve `partial-severe-skew`.
 
 ---
 
@@ -43,21 +46,22 @@
 ### Çalıştırılan Komutlar ve Koşullar
 - Ortam: Yerel macOS çalışma alanı (`/Users/barishoku/devel/ttgs`), Go test runner (HTTP handler + bellek/geçici dizin transport ile; canlı container/tarayıcı/kurumsal Tempo veya PostgreSQL/DuckDB yayını bu adımda çalıştırılmadı).
 - `go test -race -count=1 ./...`: **GEÇTİ**
-  - `ttgs/cmd/ttgs`: `1.341s`
-  - `ttgs/internal/api`: `41.098s`
-  - `ttgs/internal/engine`: `1.752s`
-  - `ttgs/internal/tempo`: `2.543s`
+  - `ttgs/cmd/ttgs`: `1.380s`
+  - `ttgs/internal/api`: `38.656s`
+  - `ttgs/internal/engine`: `1.897s`
+  - `ttgs/internal/tempo`: `2.595s`
 - `go vet ./...`: **GEÇTİ**
-- `(cd ui && npm run build)`: **GEÇTİ** (`vite v7.3.6`, 32 modül, `360ms`; çıktı: `dist/index.html`, `dist/assets/index-DC3HdEkI.css`, `dist/assets/index-C8cUt0sS.js`)
-- `(cd ui/visuals && npm run build)`: **GEÇTİ** (`esbuild`, `132ms`; çıktı: `../dist/visualizations.js` `641.0kb`, `../dist/assets/elk.bundled-MMSBKPOA.js` `1.4mb`, `../dist/assets/chunk-LO2VGA6C.js` `861b`)
-- `python3 -m py_compile deploy/export.py deploy/admin.py scripts/smoke.py`: **GEÇTİ**
+- `(cd ui && npm run build)`: **GEÇTİ** (`vite v7.3.6`, 33 modül, `335ms`; çıktı: `dist/index.html`, `dist/assets/index-CRe9vTRS.css`, `dist/assets/index-D2ZHcXNO.js`)
+- `(cd ui/visuals && npm run build)`: **GEÇTİ** (`esbuild`, `121ms`; çıktı: `../dist/visualizations.js` `641.3kb`, `../dist/assets/elk.bundled-MMSBKPOA.js` `1.4mb`, `../dist/assets/chunk-LO2VGA6C.js` `861b`)
+- `python3 -m py_compile deploy/export.py deploy/admin.py scripts/smoke.py scripts/check_mock_paths.py scripts/seed_tempo.py`: **GEÇTİ**
 - `docker compose config -q`: **GEÇTİ**
 
 ### Gözlenen Sayısal Sonuçlar (HTTP Handler & Engine Birim Testleri)
 | Kontrol | Koşul | Gözlenen Sonuç |
 |---|---|---|
-| Pilot Tempo uyumluluğu (`TestPilotWorkflow`) | 12 mock trace, `orders-main` +3 ms | 11 uygun, 1 orphan; P95 artışı: `/serial-db` `120 ms`, `/barriers` `24 ms`, `/parallel-db` `3 ms`, `/control` `0 ms` |
-| Toplu Import eşdeğerliği (`TestBulkImportMatchesPilotWorkflow`) | `testdata/pilot-traces.ndjson.gz` multipart upload, +3 ms | 12 trace alındı, 11 uygun, 1 orphan; `/serial-db` `120 ms`, `/barriers` `24 ms`, `/parallel-db` `3 ms`, `/control` `0 ms` |
+| Pilot Tempo uyumluluğu (`TestPilotWorkflow`) | İlk 12 mock trace, `orders-main` +3 ms | 11 uygun, 1 orphan; P95 artışı: `/serial-db` `120 ms`, `/barriers` `24 ms`, `/parallel-db` `3 ms`, `/control` `0 ms` |
+| Toplu Import eşdeğerliği (`TestBulkImportMatchesPilotWorkflow`) | 24 şekilli `testdata/pilot-traces.ndjson.gz` multipart upload, +3 ms | 24 trace alındı, 23 uygun, 1 orphan; `/serial-db` `120 ms`, `/barriers` `24 ms`, `/parallel-db` `3 ms`, `/skew-early-server` `9 ms`, `/skew-server-flush` `6 ms`, `/async-kafka-consumer` `9 ms`, `/recovered-gateway-root` `3 ms`, `/control` `0 ms` |
+| Kritik yol değişimi (`TestGoldenRTT` / `unannotated-parallel`) | `ttgs.join` olmadan 3 paralel dal; `orders-main` +3 ms vs +5 ms | +3 ms'de `0 ms` (15 ms slack tükendi); +5 ms'de `+10 ms` (kritik yol `stock`'a geçti) |
 | Parçalı OTel Collector & SQL temizliği (`TestImportFragmentedOTelNDJSONAndSQLRedaction`) | Aynı `traceId` farklı satırlarda + `db.statement`/`http.url` | 2 batch tek trace'de birleşti; hassas ifadeler sıfır sızıntı ile temizlendi |
 | Birlikte Taşıma Danışmanı (`TestColocationAPIAndFullRunExecution`) | `orders-main` DC2'ye, +3 ms RTT, `PinEntries=true`, `PinOtherDBs=true` | Adım 0 (yalnız DB): `P95Change = 120 ms`; Önerilen adım (`orders-main` + `test/shop/orders`): `P95Change = 3 ms` (>%80 kazanç); tam `POST /api/runs` doğrulaması `P95Change = 3 ms` |
 | Negatif RTT delta (`TestNetworkNegativeDeltaAndPartialPlacement`) | `orders` geri `dc1`'e taşınır (-3 ms) | `180 ms -> 57 ms` |

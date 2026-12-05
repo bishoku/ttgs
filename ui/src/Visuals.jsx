@@ -1,10 +1,14 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { buildLogicalDag, computeBaselineReplay } from "./dagModel";
+import { ms } from "./client";
+
 let loading;
 function modules() {
   return (loading ||= import(
     /* @vite-ignore */ new URL("/visualizations.js", location.origin).href
   ));
 }
+
 export function Network({ edges, id, onSelect }) {
   const el = useRef(null),
     [status, F] = useState("");
@@ -34,6 +38,7 @@ export function Network({ edges, id, onSelect }) {
     <div ref={el} style={{ height: 340, position: "relative" }} />
   );
 }
+
 export function Chart({ stats }) {
   const el = useRef(null),
     [ok, F] = useState(true);
@@ -52,67 +57,334 @@ export function Chart({ stats }) {
   }, [stats]);
   return ok ? <div style={{ height: 240 }} ref={el} /> : null;
 }
-export function DagPlot({ nodes, before, after, selected, select }) {
+
+const trimText = (s, max = 26) =>
+  !s ? "" : s.length > max ? s.slice(0, max - 1) + "…" : s;
+
+const nsLabel = (ns) =>
+  ns > 0 && ns < 1e6 ? `${ns} ns` : `${ms(ns / 1e6)} ms`;
+
+function cardColors(status, isSelected) {
+  switch (status) {
+    case "critical-new":
+      return {
+        fill: "#fdebe7",
+        stroke: isSelected ? "#17373f" : "#b42318",
+        strokeWidth: isSelected ? 2.5 : 2.2,
+        dash: undefined,
+        accent: "#b42318",
+      };
+    case "critical-both":
+    case "barrier-critical":
+      return {
+        fill: status === "barrier-critical" ? "#fff1e6" : "#fff5ed",
+        stroke: isSelected ? "#17373f" : "#c85c1b",
+        strokeWidth: isSelected ? 2.5 : 2,
+        dash: undefined,
+        accent: "#c85c1b",
+      };
+    case "critical-old":
+      return {
+        fill: "#eef7f6",
+        stroke: isSelected ? "#17373f" : "#08716a",
+        strokeWidth: 1.8,
+        dash: "5 3",
+        accent: "#08716a",
+      };
+    case "endpoint":
+      return {
+        fill: "#e8f3f1",
+        stroke: isSelected ? "#17373f" : "#08716a",
+        strokeWidth: 1.8,
+        dash: undefined,
+        accent: "#08716a",
+      };
+    case "barrier":
+      return {
+        fill: "#eff3f6",
+        stroke: isSelected ? "#17373f" : "#64748b",
+        strokeWidth: 1.5,
+        dash: undefined,
+        accent: "#475569",
+      };
+    default:
+      return {
+        fill: "#f8fbfb",
+        stroke: isSelected ? "#17373f" : "#9db8b4",
+        strokeWidth: isSelected ? 2.2 : 1.4,
+        dash: undefined,
+        accent: "#466664",
+      };
+  }
+}
+
+export function DagPlot({ record, dag, outcome, selected, select }) {
+  const [viewMode, setViewMode] = useState("logical");
+  const [zoom, setZoom] = useState(1);
   const [g, G] = useState(null);
+
+  const logical = useMemo(
+    () => buildLogicalDag(record, dag, outcome),
+    [record, dag, outcome],
+  );
+
+  const rawLayoutMeta = useMemo(() => {
+    const base = outcome?.Baseline || computeBaselineReplay(dag);
+    const sim = outcome?.Simulated || base;
+    return {
+      before: new Set(base.Path || []),
+      after: new Set(sim.Path || []),
+      nodes: (dag?.Nodes || []).map((n) => ({
+        ...n,
+        width: 120,
+        height: 34,
+      })),
+    };
+  }, [dag, outcome]);
+
   useEffect(() => {
     let live = true;
-    modules()
-      .then((m) => m.dagLayout(nodes))
-      .then((x) => live && G(x))
-      .catch(() => {});
+    const promise =
+      viewMode === "logical"
+        ? modules().then((m) => m.dagLayout(logical.nodes, logical.edges))
+        : modules().then((m) => m.dagLayout(rawLayoutMeta.nodes));
+    promise.then((x) => live && G(x)).catch(() => {});
     return () => {
       live = false;
     };
-  }, [nodes]);
-  if (!g) return null;
+  }, [viewMode, logical, rawLayoutMeta]);
+
+  const logicalEdgeMap = useMemo(
+    () => new Map(logical.edges.map((e) => [e.id, e])),
+    [logical.edges],
+  );
+
   return (
-    <div style={{ overflow: "auto", maxHeight: 360 }}>
-      <svg
-        width={g.width}
-        height={g.height}
-        aria-label="Yürütme bağımlılıkları"
-      >
-        {g.edges.flatMap((e) =>
-          (e.sections || []).map((s, i) => (
-            <polyline
-              key={e.id + i}
-              fill="none"
-              stroke="#98aaa8"
-              points={[s.startPoint, ...(s.bendPoints || []), s.endPoint]
-                .map((p) => p.x + "," + p.y)
-                .join(" ")}
-            />
-          )),
-        )}
-        {g.children.map((v) => {
-          const i = Number(v.id),
-            n = nodes[i];
-          return (
-            <g
-              key={i}
-              transform={"translate(" + v.x + " " + v.y + ")"}
-              onClick={() => select(n.Span)}
-            >
-              <rect
-                width="72"
-                height="22"
-                rx="3"
-                fill={after.has(i) ? "#b6e6ce" : "#eef2f3"}
-                stroke={
-                  selected === n.Span
-                    ? "#222"
-                    : before.has(i)
-                      ? "#147c78"
-                      : "#cfd5d4"
-                }
-              />
-              <text x="4" y="15" fontSize="10">
-                {i} {n.Role}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
+    <div className="dag-shell">
+      <div className="dag-toolbar">
+        <div className="segmented" role="group" aria-label="DAG görünüm modu">
+          <button
+            type="button"
+            aria-pressed={viewMode === "logical"}
+            onClick={() => setViewMode("logical")}
+          >
+            Mantıksal işlem akışı ({logical.nodes.length})
+          </button>
+          <button
+            type="button"
+            aria-pressed={viewMode === "raw"}
+            onClick={() => setViewMode("raw")}
+          >
+            Ham derleyici düğümleri ({dag?.Nodes?.length || 0})
+          </button>
+        </div>
+        <div className="dag-legend" aria-label="Renk açıklaması">
+          <span className="legend-item">
+            <i className="swatch crit" /> Aktif kritik yol
+          </span>
+          {outcome && (
+            <>
+              <span className="legend-item">
+                <i className="swatch crit-new" /> Yeni kritik oldu
+              </span>
+              <span className="legend-item">
+                <i className="swatch crit-old" /> Önceki kritik yol
+              </span>
+            </>
+          )}
+          <span className="legend-item">
+            <i className="swatch slack" /> Esnek paralel dal (slack)
+          </span>
+        </div>
+        <label className="dag-zoom">
+          <span>Yakınlaştırma</span>
+          <select
+            value={zoom}
+            onChange={(e) => setZoom(Number(e.target.value))}
+          >
+            <option value={0.7}>%70</option>
+            <option value={0.85}>%85</option>
+            <option value={1}>%100</option>
+            <option value={1.2}>%120</option>
+          </select>
+        </label>
+      </div>
+
+      {!g ? (
+        <p className="muted">Execution DAG düzeni hesaplanıyor…</p>
+      ) : (
+        <div className="dag-canvas">
+          <svg
+            width={Math.ceil((g.width || 400) * zoom)}
+            height={Math.ceil((g.height || 160) * zoom)}
+            viewBox={`0 0 ${g.width || 400} ${g.height || 160}`}
+            aria-label="Yürütme bağımlılıkları"
+          >
+            <defs>
+              <marker
+                id="dag-arrow"
+                viewBox="0 0 10 10"
+                refX="8"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#88a3a0" />
+              </marker>
+              <marker
+                id="dag-arrow-crit"
+                viewBox="0 0 10 10"
+                refX="8"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#c85c1b" />
+              </marker>
+            </defs>
+
+            {g.edges.flatMap((e) => {
+              const meta = viewMode === "logical" ? logicalEdgeMap.get(e.id) : null;
+              const isCrit = meta?.critical;
+              const wasCrit = meta?.wasCritical && !isCrit;
+              return (e.sections || []).map((s, i) => (
+                <polyline
+                  key={e.id + "-" + i}
+                  fill="none"
+                  stroke={
+                    isCrit ? "#c85c1b" : wasCrit ? "#08716a" : "#98aaa8"
+                  }
+                  strokeWidth={isCrit ? 2.4 : 1.4}
+                  strokeDasharray={wasCrit ? "4 3" : undefined}
+                  markerEnd={
+                    isCrit ? "url(#dag-arrow-crit)" : "url(#dag-arrow)"
+                  }
+                  points={[s.startPoint, ...(s.bendPoints || []), s.endPoint]
+                    .map((p) => p.x + "," + p.y)
+                    .join(" ")}
+                />
+              ));
+            })}
+
+            {g.children.map((v) => {
+              const idx = Number(v.id);
+              if (viewMode === "raw") {
+                const n = dag.Nodes[idx];
+                if (!n) return null;
+                const isSel = selected === n.Span;
+                const isAfter = rawLayoutMeta.after.has(idx);
+                const isBefore = rawLayoutMeta.before.has(idx);
+                return (
+                  <g
+                    key={idx}
+                    transform={`translate(${v.x} ${v.y})`}
+                    style={{ cursor: "pointer" }}
+                    onClick={() => select(n.Span)}
+                  >
+                    <title>{`${idx}: ${n.Service} · ${n.Op} (${n.Role}) ${nsLabel(n.NS)}`}</title>
+                    <rect
+                      width={v.width || 120}
+                      height={v.height || 34}
+                      rx="5"
+                      fill={isAfter ? "#fff1e6" : "#f4f8f7"}
+                      stroke={
+                        isSel
+                          ? "#17373f"
+                          : isAfter
+                            ? "#c85c1b"
+                            : isBefore
+                              ? "#08716a"
+                              : "#bfd1cf"
+                      }
+                      strokeWidth={isSel || isAfter ? 2 : 1.2}
+                    />
+                    <text
+                      x="7"
+                      y="15"
+                      fontSize="10.5"
+                      fontWeight="600"
+                      fill="#17373f"
+                    >
+                      {idx} · {n.Role}
+                    </text>
+                    <text x="7" y="28" fontSize="9.5" fill="#4d6a6d">
+                      {trimText(n.Service.split("/").at(-1), 11)} · {nsLabel(n.NS)}
+                    </text>
+                  </g>
+                );
+              }
+
+              const ln = logical.nodes[idx];
+              if (!ln) return null;
+              const isSel = selected === ln.spanId;
+              const style = cardColors(ln.status, isSel);
+              const w = v.width || ln.width;
+              const h = v.height || ln.height;
+              const compact = h <= 50;
+              const metricsLine =
+                ln.addNS !== 0
+                  ? `${nsLabel(ln.baseNS)} → ${nsLabel(ln.simNS)} (+${nsLabel(ln.addNS)})`
+                  : ln.slackNS > 0
+                    ? `${nsLabel(ln.simNS)} · Slack +${nsLabel(ln.slackNS)}`
+                    : ln.role === "join"
+                      ? `Bitiş bariyeri · Slack ${nsLabel(ln.slackNS)}`
+                      : ln.baseNS > 0
+                        ? `${nsLabel(ln.simNS)} · Kritik`
+                        : ln.subtitle;
+
+              return (
+                <g
+                  key={idx}
+                  transform={`translate(${v.x} ${v.y})`}
+                  style={{ cursor: "pointer" }}
+                  onClick={() => select(ln.spanId)}
+                >
+                  <title>{`${ln.title}\n${ln.subtitle}\nSüre: ${nsLabel(ln.baseNS)} -> ${nsLabel(ln.simNS)}\nSlack: ${nsLabel(ln.slackNS)}`}</title>
+                  <rect
+                    width={w}
+                    height={h}
+                    rx="7"
+                    fill={style.fill}
+                    stroke={style.stroke}
+                    strokeWidth={style.strokeWidth}
+                    strokeDasharray={style.dash}
+                  />
+                  <text
+                    x="10"
+                    y={compact ? "18" : "19"}
+                    fontSize="11.5"
+                    fontWeight="700"
+                    fill="#17373f"
+                  >
+                    {trimText(ln.title, compact ? 20 : 26)}
+                  </text>
+                  <text
+                    x="10"
+                    y={compact ? "34" : "36"}
+                    fontSize="10"
+                    fill="#466664"
+                  >
+                    {trimText(compact ? ln.subtitle : ln.subtitle, compact ? 22 : 28)}
+                  </text>
+                  {!compact && (
+                    <text
+                      x="10"
+                      y="52"
+                      fontSize="10"
+                      fontWeight="600"
+                      fill={style.accent}
+                    >
+                      {trimText(metricsLine, 29)}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+      )}
     </div>
   );
 }

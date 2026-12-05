@@ -376,8 +376,8 @@ func TestBulkImportMatchesPilotWorkflow(t *testing.T) {
 
 	var idx Index
 	call("GET", "/api/jobs/"+created.ID+"/index", nil, 200, &idx)
-	if idx.Ingestion.Fetched != 12 {
-		t.Fatalf("expected 12 imported traces, got %+v", idx.Ingestion)
+	if idx.Ingestion.Fetched != 24 {
+		t.Fatalf("expected 24 imported traces, got %+v", idx.Ingestion)
 	}
 
 	call("POST", "/api/runs", map[string]any{
@@ -390,14 +390,18 @@ func TestBulkImportMatchesPilotWorkflow(t *testing.T) {
 
 	var rep Report
 	call("GET", "/api/jobs/"+created.ID+"/report", nil, 200, &rep)
-	if rep.Overall.N != 11 || rep.Excluded["orphan"] != 1 || rep.Overall.Delta.P95 != 120 {
-		t.Fatalf("unexpected imported report: %+v %+v", rep.Overall, rep.Excluded)
+	if rep.Overall.N != 23 || rep.Excluded["orphan"] != 1 || rep.AsyncTraces < 3 {
+		t.Fatalf("unexpected imported report: %+v %+v async=%d", rep.Overall, rep.Excluded, rep.AsyncTraces)
 	}
 	expected := map[string]float64{
-		"test/shop/gateway · /serial-db":   120,
-		"test/shop/gateway · /barriers":    24,
-		"test/shop/gateway · /parallel-db": 3,
-		"test/shop/gateway · /control":     0,
+		"test/shop/gateway · /serial-db":          120,
+		"test/shop/gateway · /barriers":           24,
+		"test/shop/gateway · /parallel-db":        3,
+		"test/shop/gateway · /control":            0,
+		"test/shop/gateway · /skew-early-server":  9,
+		"test/shop/gateway · /skew-server-flush":  6,
+		"test/shop/gateway · /async-kafka-consumer": 9,
+		"test/shop/orders · /recovered-gateway-root": 3,
 	}
 	for _, v := range rep.Endpoints {
 		if want, ok := expected[v.Name]; ok {
@@ -440,7 +444,7 @@ func TestLocalImportDirAndPathSafety(t *testing.T) {
 	wait(created.ID)
 	var manifest tempo.Manifest
 	call("GET", "/api/jobs/"+created.ID+"/manifest", nil, 200, &manifest)
-	if manifest.Source != "import" || len(manifest.Entries) != 12 {
+	if manifest.Source != "import" || len(manifest.Entries) != 24 {
 		t.Fatalf("unexpected local import manifest: %+v", manifest)
 	}
 }

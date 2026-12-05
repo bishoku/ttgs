@@ -35,7 +35,10 @@ def read_reference(trace):
                 spans.append(span)
                 if span["kind"] == "SPAN_KIND_SERVER" and span.get("parentSpanId"):
                     servers[span["parentSpanId"]] = (service, span["spanId"])
-    root, = [s for s in spans if not s.get("parentSpanId")]
+    roots = [s for s in spans if not s.get("parentSpanId")]
+    if len(roots) != 1:
+        return None
+    root = roots[0]
     endpoint = attrs(root["attributes"])["http.route"]
     if endpoint not in GROUPS:
         return None

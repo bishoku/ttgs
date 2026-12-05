@@ -585,6 +585,135 @@ dialog::backdrop {
 .waterfall b.bar-async {
   background: #7d8f99;
 }
+.waterfall b.bar-skew {
+  background: #d97706;
+  outline: 1px solid #9a3412;
+}
+.tree-branch {
+  color: #7d9693;
+  margin-right: 4px;
+}
+.dag-shell {
+  border: 1px solid #d7e5e3;
+  border-radius: 8px;
+  background: #fafdfc;
+  padding: 12px;
+  margin-bottom: 14px;
+}
+.dag-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.dag-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: #36575d;
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+}
+.swatch.crit {
+  background: #fff5ed;
+  border: 2px solid #c85c1b;
+}
+.swatch.crit-new {
+  background: #fdebe7;
+  border: 2px solid #b42318;
+}
+.swatch.crit-old {
+  background: #eef7f6;
+  border: 2px dashed #08716a;
+}
+.swatch.slack {
+  background: #f8fbfb;
+  border: 1.5px solid #9db8b4;
+}
+.dag-zoom {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+.dag-canvas {
+  overflow: auto;
+  max-height: 400px;
+  background: #ffffff;
+  border: 1px solid #e4eeec;
+  border-radius: 6px;
+  padding: 8px;
+}
+.breakdown-box {
+  margin: 14px 0;
+  padding: 12px 14px;
+  background: #f7fbfa;
+  border: 1px solid #dce9e7;
+  border-radius: 8px;
+}
+.breakdown-box h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.breakdown-bar {
+  display: flex;
+  height: 12px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #e8efee;
+}
+.breakdown-bar span {
+  display: block;
+  height: 100%;
+}
+.seg-local {
+  background: #64748b;
+}
+.seg-rpc {
+  background: #0e7490;
+}
+.seg-db {
+  background: #c57b25;
+}
+.seg-rtt {
+  background: #b42318;
+}
+.breakdown-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 8px;
+  font-size: 12.5px;
+}
+.breakdown-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.impact-story {
+  background: #eef7f3;
+  border-left: 3px solid #08716a;
+  padding: 8px 12px;
+  border-radius: 4px;
+}
+.notice-box.warn {
+  background: #fff4e5;
+  border-left: 3px solid #d97706;
+  padding: 10px 12px;
+  border-radius: 4px;
+  margin: 8px 0;
+}
 .selected {
   background: #e4f5ec;
 }

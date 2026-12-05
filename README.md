@@ -133,7 +133,7 @@ docker compose config -q
 
 Compose her iki web bundle’ını oluşturur. Yerel geliştirmede `go run ./cmd/mocktempo` ve ayrı bir terminalde `TEMPO_URL=http://localhost:3200 go run ./cmd/ttgs` çalıştırabilirsiniz. Go-only çalıştırmada katalog ve run dosyaları yereldir; PostgreSQL/Parquet yayın aşaması Compose yapılandırmasında aktiftir.
 
-Mock kaynağın 12 farklı Tempo yanıtı [testdata/pilot-traces.ndjson.gz](testdata/pilot-traces.ndjson.gz) içindedir. Üretici `go run ./cmd/fixtures`, 10.000 trace kalite taraması `go run ./scripts/quality.go`. Faz kanıtları [reports](reports) altında. İşletim, kapasite ve pilot sınırları için [işletim kılavuzu](deploy/OPERATIONS.md) ve [sürüm raporu](reports/F7.md).
+Mock kaynağın 24 farklı Tempo yanıtı (ilk 12 temel pilot şekil + 12 saat kayması, işaretsiz paralel ve async senaryosu) [testdata/pilot-traces.ndjson.gz](testdata/pilot-traces.ndjson.gz) içindedir. Üretici `go run ./cmd/fixtures`, 10.000 trace kalite taraması `go run ./scripts/quality.go`. Faz kanıtları [reports](reports) altında. İşletim, kapasite ve pilot sınırları için [işletim kılavuzu](deploy/OPERATIONS.md) ve [sürüm raporu](reports/F7.md).
 
 ## Gerçek Grafana Tempo ile yerel laboratuvar
 
