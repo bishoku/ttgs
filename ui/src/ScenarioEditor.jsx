@@ -15,16 +15,25 @@ export default function ScenarioEditor({
       s.add(e.Source);
       s.add(e.Target);
     }
-    return [...s].sort();
+    return [...s]
+      .filter((n) => n && n !== "unknown" && !n.endsWith("/unknown"))
+      .sort();
   }, [edges, nodes]);
 
   const targets = useMemo(
-    () => [...new Set(edges.map((e) => e.Target))].sort(),
+    () =>
+      [...new Set(edges.map((e) => e.Target))]
+        .filter((n) => n && n !== "unknown" && !n.endsWith("/unknown"))
+        .sort(),
     [edges],
   );
   const rpcServices = useMemo(
     () => catalogNodes.filter((n) => !n.startsWith("db/")),
     [catalogNodes],
+  );
+  const outboundSources = useMemo(
+    () => new Set(edges.map((e) => e.Source)),
+    [edges],
   );
 
   const defaultTarget =
@@ -52,14 +61,22 @@ export default function ScenarioEditor({
   useEffect(() => {
     if (!pendingTarget) return;
     setMode("rules");
+    const isDB = pendingTarget.startsWith("db/");
+    const nextKind = isDB ? "target" : "service";
     setRows((prev) => {
-      if (prev.some((r) => r.kind === "target" && r.target === pendingTarget)) {
+      if (
+        prev.some(
+          (r) =>
+            (r.kind === "target" || r.kind === "service") &&
+            r.target === pendingTarget,
+        )
+      ) {
         return prev;
       }
       return [
         ...prev,
         {
-          kind: "target",
+          kind: nextKind,
           source: "",
           target: pendingTarget,
           direction: "both",
@@ -118,12 +135,19 @@ export default function ScenarioEditor({
         });
       }
     }
+    const dirLabel = {
+      both: "gelen+giden",
+      inbound: "gelen",
+      outbound: "giden",
+    };
     return {
       Name: rows
         .map((row) =>
           row.kind === "pair"
             ? `${short(row.source)}→${short(row.target)} +${row.ms} ms`
-            : `${short(row.target)} +${row.ms} ms`,
+            : row.kind === "service"
+              ? `${short(row.target)} (${dirLabel[row.direction] || "gelen+giden"}) +${row.ms} ms`
+              : `${short(row.target)} +${row.ms} ms`,
         )
         .join(", "),
       Rules: rules,
@@ -254,87 +278,132 @@ export default function ScenarioEditor({
         <fieldset disabled={busy} className="scenario-fields">
           {mode === "rules" && (
             <>
-              {rows.map((row, i) => (
-                <div className="controls rule-row" key={i}>
-                  <label>
-                    Kural tipi
-                    <select
-                      value={row.kind}
-                      onChange={(e) =>
-                        updateRow(i, {
-                          kind: e.target.value,
-                          target:
-                            e.target.value === "service"
-                              ? rpcServices[0] || ""
-                              : row.target || defaultTarget,
-                        })
-                      }
-                    >
-                      <option value="target">Hedef (DB / Servis)</option>
-                      <option value="pair">Kaynak → Hedef Çifti</option>
-                      <option value="service">Servis Yönü</option>
-                    </select>
-                  </label>
-                  {row.kind === "pair" && (
-                    <label>
-                      Kaynak servis
-                      <input
-                        list={sourcesListId}
-                        required
-                        value={row.source}
-                        placeholder="Kaynak servis ara…"
-                        onChange={(e) => updateRow(i, { source: e.target.value })}
-                      />
-                    </label>
-                  )}
-                  <label>
-                    {row.kind === "service"
-                      ? "Servis"
-                      : "Hedef servis veya veritabanı"}
-                    <input
-                      list={row.kind === "service" ? servicesListId : targetsListId}
-                      required
-                      value={row.target}
-                      placeholder="Hedef ara veya seç…"
-                      onChange={(e) => updateRow(i, { target: e.target.value })}
-                    />
-                  </label>
-                  {row.kind === "service" && (
-                    <label>
-                      Yön
-                      <select
-                        value={row.direction}
-                        onChange={(e) =>
-                          updateRow(i, { direction: e.target.value })
-                        }
+              {rows.map((row, i) => {
+                const microAsTarget =
+                  row.kind === "target" &&
+                  row.target &&
+                  !row.target.startsWith("db/") &&
+                  outboundSources.has(row.target);
+                return (
+                  <React.Fragment key={i}>
+                    <div className="controls rule-row">
+                      <label>
+                        Kural tipi
+                        <select
+                          value={row.kind}
+                          onChange={(e) => {
+                            const nextKind = e.target.value;
+                            updateRow(i, {
+                              kind: nextKind,
+                              target:
+                                nextKind === "service"
+                                  ? row.target && !row.target.startsWith("db/")
+                                    ? row.target
+                                    : rpcServices[0] || ""
+                                  : row.target || defaultTarget,
+                            });
+                          }}
+                        >
+                          <option value="target">
+                            Yalnız Hedefe Gelen (DB / Servis)
+                          </option>
+                          <option value="service">
+                            Servis Taşıma (Gelen + Giden RPC/DB)
+                          </option>
+                          <option value="pair">Kaynak → Hedef Çifti</option>
+                        </select>
+                      </label>
+                      {row.kind === "pair" && (
+                        <label>
+                          Kaynak servis
+                          <input
+                            list={sourcesListId}
+                            required
+                            value={row.source}
+                            placeholder="Kaynak servis ara…"
+                            onChange={(e) =>
+                              updateRow(i, { source: e.target.value })
+                            }
+                          />
+                        </label>
+                      )}
+                      <label>
+                        {row.kind === "service"
+                          ? "Servis"
+                          : "Hedef servis veya veritabanı"}
+                        <input
+                          list={
+                            row.kind === "service" ? servicesListId : targetsListId
+                          }
+                          required
+                          value={row.target}
+                          placeholder="Hedef ara veya seç…"
+                          onChange={(e) => updateRow(i, { target: e.target.value })}
+                        />
+                      </label>
+                      {row.kind === "service" && (
+                        <label>
+                          Yön
+                          <select
+                            value={row.direction}
+                            onChange={(e) =>
+                              updateRow(i, { direction: e.target.value })
+                            }
+                          >
+                            <option value="both">
+                              both (gelen + giden DB/RPC)
+                            </option>
+                            <option value="inbound">inbound (yalnız gelen)</option>
+                            <option value="outbound">
+                              outbound (giden DB/RPC)
+                            </option>
+                          </select>
+                        </label>
+                      )}
+                      <label>
+                        Çağrı başına ek RTT (ms)
+                        <input
+                          type="number"
+                          min="0"
+                          max="86400000"
+                          step="any"
+                          required
+                          value={row.ms}
+                          onChange={(e) => updateRow(i, { ms: e.target.value })}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        aria-label={short(row.target) + " hedefini kaldır"}
+                        onClick={() => setRows(rows.filter((_, n) => n !== i))}
                       >
-                        <option value="both">both (gelen + giden)</option>
-                        <option value="inbound">inbound (gelen)</option>
-                        <option value="outbound">outbound (giden)</option>
-                      </select>
-                    </label>
-                  )}
-                  <label>
-                    Çağrı başına ek RTT (ms)
-                    <input
-                      type="number"
-                      min="0"
-                      max="86400000"
-                      step="any"
-                      required
-                      value={row.ms}
-                      onChange={(e) => updateRow(i, { ms: e.target.value })}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    aria-label={short(row.target) + " hedefini kaldır"}
-                    onClick={() => setRows(rows.filter((_, n) => n !== i))}
-                  >
-                    Kaldır
-                  </button>
-                </div>
-              ))}
+                        Kaldır
+                      </button>
+                    </div>
+                    {microAsTarget && (
+                      <div className="rule-hint">
+                        <span>
+                          Not: <strong>Yalnız Hedefe Gelen</strong> seçiliyken{" "}
+                          <code>{short(row.target)}</code> servisine yalnızca gelen
+                          çağrılar gecikir; bu servisin yaptığı giden DB/RPC
+                          çağrıları dahil edilmez.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateRow(i, {
+                              kind: "service",
+                              direction: "both",
+                            })
+                          }
+                        >
+                          Servis Taşıma (Gelen + Giden) yap
+                        </button>
+                      </div>
+                    )}
+                  </React.Fragment>
+                );
+              })}
               <button
                 type="button"
                 disabled={!targets.length && !catalogNodes.length}

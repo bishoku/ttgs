@@ -60,6 +60,7 @@ export default function Topology({
     }
     const byNode = new Map(names.map((name) => [name, cluster(name)]));
     const hubs = [...names]
+      .filter((n) => n && n !== "unknown" && !n.endsWith("/unknown"))
       .sort((a, b) => {
         const ad = a.startsWith("db/") ? 0 : 1;
         const bd = b.startsWith("db/") ? 0 : 1;

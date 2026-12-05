@@ -298,15 +298,22 @@ export function colocationCurveChart(el, steps, recommendedStep) {
     ],
     series: [
       {
-        name: "ΔP95 (ms)",
+        name: "Genel ΔP95 (ms)",
         type: "bar",
-        barMaxWidth: 26,
+        barMaxWidth: 22,
         data: list.map((s) => ({
           value: round2(s.Stats.P95Change),
           itemStyle: {
             color: s.Step === recommendedStep ? "#08716a" : "#d95f18",
           },
         })),
+      },
+      {
+        name: "En kötü uç ΔP95 (ms)",
+        type: "bar",
+        barMaxWidth: 22,
+        itemStyle: { color: "#dc2626" },
+        data: list.map((s) => round2(s.WorstEndpointP95 ?? s.Stats.P95Change)),
       },
       {
         name: "Ortalama artış (ms)",

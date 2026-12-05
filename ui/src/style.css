@@ -947,6 +947,38 @@ dialog::backdrop {
   background: #eefaf4;
   border-left: 4px solid #08716a;
 }
+.vs-card.neutral {
+  background: #f8fafc;
+  border-left: 4px solid #64748b;
+}
+.blocker-alert {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  border: 1px solid #f0b88a;
+  border-left: 4px solid #d95f18;
+  border-radius: 8px;
+  background: #fff8f1;
+  font-size: 13px;
+}
+.rule-hint {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: -4px 0 12px;
+  padding: 8px 12px;
+  border: 1px solid #f0b88a;
+  border-left: 3px solid #d95f18;
+  border-radius: 6px;
+  background: #fff8f1;
+  font-size: 12.5px;
+}
 .vs-arrow {
   display: flex;
   flex-direction: column;

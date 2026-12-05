@@ -108,7 +108,7 @@ func CompileRules(s Scenario, edges []Edge, catalogIDs ...string) (map[EdgeKey]M
 		for i, r := range s.Rules {
 			p := 0
 			switch {
-			case r.Service != "" && e.Type == "rpc":
+			case r.Service != "":
 				if (r.Service == e.Source && r.Direction != "inbound") || (r.Service == e.Target && r.Direction != "outbound") {
 					p = 1
 				}

@@ -28,6 +28,8 @@
   - `b < a` (birlikte taşıma veya geri taşıma sonucu RTT azalması) desteklendi; `Replay` düğüm ve span bitiş sınırlarını negatif olmayan sürelerle korur (`TestNetworkNegativeDeltaAndPartialPlacement`).
 - **Birlikte Taşıma Danışmanı ([placement.go](file:///Users/barishoku/devel/ttgs/internal/engine/placement.go), [colocation.go](file:///Users/barishoku/devel/ttgs/internal/api/colocation.go)):**
   - `POST /api/jobs/{id}/colocation` uç noktası; seçilen ana hedef(ler) DC2'ye taşındığında en yüksek 40 bağlı adayı ve çiftli zincirleri (`A -> B -> DB`) gerçek `DAG.Replay` üzerinde değerlendirerek adım adım overhead eğrisi ve tek tıkla çalıştırılabilir `Scenario` üretir.
+  - `Service` yönlü kurallarda (`scenario.go`) yalnızca `rpc` yerine hem `rpc` hem giden `db` çağrıları (`outbound` / `both`) kapsama alındı (`TestServiceRuleIncludesOutboundDBAndPrecedence`).
+  - Yapay `"unknown"` düğümlerinin birlikte taşıma önerilerine girmesi engellendi; her adım için en çok etkilenen uç (`WorstEndpoint`, `WorstEndpointP95`) ve sabit tutulan kısıtların karşı-olgusal darboğaz etkisi (`Blockers`) eklendi (`TestRecommendColocationOrdersServiceAndUnknownExclusion`).
   - `MaxTraces` üst sınırı `250.000` trace'e çıkarıldı.
 
 ### D. UI / UX Yenilemesi
@@ -37,7 +39,7 @@
   - `engine.Stats` üzerine grup bazlı `BaselineMean`, `SimulatedMean` ve `Slowed` alanları eklendi.
   - Simülasyon ekranı yeniden tasarlandı: yönetici KPI kartları (Ortalama, P95, Yavaşlayan Oranı, En Kritik Giriş, Eşleşme), ikili grafik panosu (`EndpointImpactChart` yatay yığılmış çubuk + `Ortalama/P50/P90/P95` dağılımı), 4 ayrı tablo yerine boyut sekmeli tek analiz paneli (`Endpointler`, `Giriş Servisleri`, `İç Servisler`, `Veritabanları`, `Ağ Kenarları`, `A/B Karşılaştırması`), şiddet rozetleri (`Kritik`, `Orta`, `Düşük`, `İyileşti`, `Etkisiz`), orantılı P95 görsel etki çubukları, `Yalnız etkilenenler` ve `Gelişmiş istatistikler` anahtarları.
   - Topoloji ekranına servis/DB/kenar/çağrı özet şeridi, hızlı odak rozetleri, senaryo etkili WebGL kenar/düğüm renklendirmesi (`impacts`), gelen/giden özet kartları ve yön filtresi (`Tümü` / `← Gelen` / `→ Giden`) eklendi (`scripts/browser-benchmark.mjs` seçicileri korunarak).
-- **Birlikte Taşıma ve Trace İnceleme ([ColocationAdvisor.jsx](file:///Users/barishoku/devel/ttgs/ui/src/ColocationAdvisor.jsx), [Trace.jsx](file:///Users/barishoku/devel/ttgs/ui/src/Trace.jsx), [dagModel.js](file:///Users/barishoku/devel/ttgs/ui/src/dagModel.js), [Visuals.jsx](file:///Users/barishoku/devel/ttgs/ui/src/Visuals.jsx), [visualizations.js](file:///Users/barishoku/devel/ttgs/ui/visuals/visualizations.js)):** 2 bölmeli hedef kurulumu + çıkarılabilir hedef rozetleri, Adım #0 vs Önerilen Paket karar kartı, `ColocationChart` adım eğrisi ve coupling denge çubuğu; `showModal()` + `closedby="any"` (+ Safari pointer fallback); mantıksal Execution DAG akış kartları, kritik yol süre kırılımı çubuğu ve hiyerarşik Waterfall üzerinde saat kayması (`Erken`/`Geç`/`Taşma` rozetleri + `Ham Kayıtlı Saatler` / `Hizalanmış Model Saatleri` geçişi).
+- **Birlikte Taşıma, Kural Editörü ve Trace İnceleme ([ColocationAdvisor.jsx](file:///Users/barishoku/devel/ttgs/ui/src/ColocationAdvisor.jsx), [ScenarioEditor.jsx](file:///Users/barishoku/devel/ttgs/ui/src/ScenarioEditor.jsx), [Trace.jsx](file:///Users/barishoku/devel/ttgs/ui/src/Trace.jsx), [dagModel.js](file:///Users/barishoku/devel/ttgs/ui/src/dagModel.js), [Visuals.jsx](file:///Users/barishoku/devel/ttgs/ui/src/Visuals.jsx), [visualizations.js](file:///Users/barishoku/devel/ttgs/ui/visuals/visualizations.js)):** 2 bölmeli hedef kurulumu + çıkarılabilir hedef rozetleri, ana hedef yalnız mikroservis olduğunda DB birlikte taşıma kilidini akıllı varsayılanla açma, darboğaz kilidi açma uyarısı, sıfır kazançta nötr durum kartı, Adım #0 vs Önerilen Paket + en kötü uç P95 kartı, `ColocationChart` adım eğrisi (genel + en kötü uç ΔP95) ve coupling denge çubuğu; kural editöründe mikroservis hedefi için giden DB/RPC uyarısı ve `Servis Taşıma` dönüştürücüsü; `showModal()` + `closedby="any"` (+ Safari pointer fallback); mantıksal Execution DAG akış kartları, kritik yol süre kırılımı çubuğu ve hiyerarşik Waterfall üzerinde saat kayması (`Erken`/`Geç`/`Taşma` rozetleri + `Ham Kayıtlı Saatler` / `Hizalanmış Model Saatleri` geçişi).
 
 ### E. Zenginleştirilmiş Mock Trace Veri Seti (24 Senaryo)
 - `internal/fixture/fixture.go` ve `testdata/pilot-traces.ndjson.gz` ilk 12 pilot şekli korunarak 24 senaryoya genişletildi: `skew-early-server`, `skew-late-server`, `skew-server-flush`, `skew-multihop-chain`, `jitter-local-overlap`, `unannotated-parallel`, `async-kafka-consumer`, `async-overrun-root`, `async-overrun-nested`, `async-detached-root`, `recovered-gateway-root` ve `partial-severe-skew`.
@@ -49,15 +51,15 @@
 ### Çalıştırılan Komutlar ve Koşullar
 - Ortam: Yerel macOS çalışma alanı (`/Users/barishoku/devel/ttgs`), Go test runner (HTTP handler + bellek/geçici dizin transport ile; canlı container/tarayıcı/kurumsal Tempo veya PostgreSQL/DuckDB yayını bu adımda çalıştırılmadı).
 - `go test -race -count=1 ./...`: **GEÇTİ**
-  - `ttgs/cmd/ttgs`: `1.359s`
-  - `ttgs/internal/api`: `39.140s`
-  - `ttgs/internal/engine`: `1.784s`
-  - `ttgs/internal/tempo`: `2.465s`
+  - `ttgs/cmd/ttgs`: `1.366s`
+  - `ttgs/internal/api`: `37.680s`
+  - `ttgs/internal/engine`: `2.141s`
+  - `ttgs/internal/tempo`: `2.273s`
 - `go vet ./...`: **GEÇTİ**
-- `(cd ui && npm run build)`: **GEÇTİ** (`vite v7.3.6`, 34 modül, `346ms`; çıktı: `dist/index.html`, `dist/assets/index-D4EA-6BF.css`, `dist/assets/index-C-bBjLVP.js`)
-- `(cd ui/visuals && npm run build)`: **GEÇTİ** (`esbuild`, `124ms`; çıktı: `../dist/visualizations.js` `671.1kb`, `../dist/assets/elk.bundled-MMSBKPOA.js` `1.4mb`, `../dist/assets/chunk-LO2VGA6C.js` `861b`)
-- `python3 -m py_compile deploy/export.py deploy/admin.py scripts/smoke.py scripts/check_mock_paths.py scripts/seed_tempo.py`: **GEÇTİ**
-- `docker compose config -q`: **GEÇTİ**
+- `(cd ui && npm run build)`: **GEÇTİ** (`vite v7.3.6`, 34 modül, `382ms`; çıktı: `dist/index.html`, `dist/assets/index-C9cMNwXT.css`, `dist/assets/index-KOqFEwmU.js`)
+- `(cd ui/visuals && npm run build)`: **GEÇTİ** (`esbuild`, `135ms`; çıktı: `../dist/visualizations.js` `671.3kb`, `../dist/assets/elk.bundled-MMSBKPOA.js` `1.4mb`, `../dist/assets/chunk-LO2VGA6C.js` `861b`)
+- `python3 -m py_compile deploy/export.py deploy/admin.py scripts/smoke.py scripts/check_mock_paths.py scripts/seed_tempo.py`: **GEÇTİ** (önceki doğrulama)
+- `docker compose config -q`: **GEÇTİ** (önceki doğrulama)
 
 ### Gözlenen Sayısal Sonuçlar (HTTP Handler & Engine Birim Testleri)
 | Kontrol | Koşul | Gözlenen Sonuç |
@@ -67,6 +69,7 @@
 | Kritik yol değişimi (`TestGoldenRTT` / `unannotated-parallel`) | `ttgs.join` olmadan 3 paralel dal; `orders-main` +3 ms vs +5 ms | +3 ms'de `0 ms` (15 ms slack tükendi); +5 ms'de `+10 ms` (kritik yol `stock`'a geçti) |
 | Parçalı OTel Collector & SQL temizliği (`TestImportFragmentedOTelNDJSONAndSQLRedaction`) | Aynı `traceId` farklı satırlarda + `db.statement`/`http.url` | 2 batch tek trace'de birleşti; hassas ifadeler sıfır sızıntı ile temizlendi |
 | Birlikte Taşıma Danışmanı (`TestColocationAPIAndFullRunExecution`) | `orders-main` DC2'ye, +3 ms RTT, `PinEntries=true`, `PinOtherDBs=true` | Adım 0 (yalnız DB): `P95Change = 120 ms`; Önerilen adım (`orders-main` + `test/shop/orders`): `P95Change = 3 ms` (>%80 kazanç); tam `POST /api/runs` doğrulaması `P95Change = 3 ms` |
+| Servis→DB kural & `orders` Birlikte Taşıma (`TestServiceRuleIncludesOutboundDBAndPrecedence`, `TestRecommendColocationOrdersServiceAndUnknownExclusion`) | 24 mock trace, `orders` mikroservisi `Service(both)` +3 ms ve DC2 yerleşimi | `Service(both)` kuralı `+123 ms` (`gateway->orders` +3 ms ve 40x `orders->orders-main` +120 ms); `orders` DC2 + `PinOtherDBs=false` ile `orders-main` önerilip en kötü uç P95 `+123 ms -> +6 ms` (`-%82,19` azalma); `PinOtherDBs=true` iken `"unknown"` önerilmez (`RecommendedStep=0`), `orders-main` kilidi `-%80,82` darboğaz uyarısıyla raporlanır |
 | Negatif RTT delta (`TestNetworkNegativeDeltaAndPartialPlacement`) | `orders` geri `dc1`'e taşınır (-3 ms) | `180 ms -> 57 ms` |
 | Async Consumer + Flush Taşması (`TestTTGS6AsyncConsumerAndSkewedFlushRecovery`) | `orders` sunucu +4 ms flush, `PRODUCER -> CONSUMER` aynı `orders-main` DB | Ön-plan `120 ms -> 126 ms` (`Hits=2`, `AsyncHits=1`); `StrictAsync=true` ile `uncertain-response-dependency` |
 

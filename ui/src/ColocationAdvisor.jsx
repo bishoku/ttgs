@@ -11,6 +11,15 @@ const STATUS_LABELS = {
   pinned: "Sabit (DC1)",
 };
 
+function shortEndpoint(ep) {
+  if (!ep) return "—";
+  const parts = String(ep).split(" · ");
+  if (parts.length >= 2) {
+    return `${short(parts[0])} · ${parts.slice(1).join(" · ")}`;
+  }
+  return short(ep);
+}
+
 export default function ColocationAdvisor({
   datasetId,
   nodes = [],
@@ -27,12 +36,14 @@ export default function ColocationAdvisor({
       s.add(e.Source);
       s.add(e.Target);
     }
-    return [...s].sort((a, b) => {
-      const ad = a.startsWith("db/") ? 0 : 1;
-      const bd = b.startsWith("db/") ? 0 : 1;
-      if (ad !== bd) return ad - bd;
-      return a.localeCompare(b);
-    });
+    return [...s]
+      .filter((n) => n && n !== "unknown" && !n.endsWith("/unknown"))
+      .sort((a, b) => {
+        const ad = a.startsWith("db/") ? 0 : 1;
+        const bd = b.startsWith("db/") ? 0 : 1;
+        if (ad !== bd) return ad - bd;
+        return a.localeCompare(b);
+      });
   }, [nodes, edges]);
 
   const [anchors, setAnchors] = useState(() => {
@@ -44,12 +55,21 @@ export default function ColocationAdvisor({
   const [rttMS, setRttMS] = useState("3");
   const [maxAdd, setMaxAdd] = useState("5");
   const [pinEntries, setPinEntries] = useState(true);
-  const [pinOtherDBs, setPinOtherDBs] = useState(true);
+  const [pinOtherDBs, setPinOtherDBs] = useState(() =>
+    anchors.some((a) => a.startsWith("db/")),
+  );
+  const [pinDBsTouched, setPinDBsTouched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [plan, setPlan] = useState(null);
 
+  const hasDBAnchor = useMemo(
+    () => anchors.some((a) => a.startsWith("db/")),
+    [anchors],
+  );
+
   useEffect(() => {
     setPlan(null);
+    setPinDBsTouched(false);
     const firstDB = catalog.find((n) => n.startsWith("db/")) || catalog[0];
     setAnchors(firstDB ? [firstDB] : []);
   }, [datasetId]);
@@ -57,9 +77,16 @@ export default function ColocationAdvisor({
   useEffect(() => {
     if (!pendingAnchor) return;
     setAnchors([pendingAnchor]);
+    setPinDBsTouched(false);
     setPlan(null);
     onConsumePendingAnchor?.();
   }, [pendingAnchor]);
+
+  useEffect(() => {
+    if (!pinDBsTouched) {
+      setPinOtherDBs(hasDBAnchor);
+    }
+  }, [hasDBAnchor, pinDBsTouched]);
 
   const filteredCatalog = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -74,17 +101,17 @@ export default function ColocationAdvisor({
     return [...pinnedTop, ...rest].slice(0, 120);
   }, [catalog, search, kindFilter, anchors]);
 
-  async function analyze(e) {
-    e.preventDefault();
-    if (!anchors.length) return;
+  async function runColocation(overrides = {}) {
+    const reqAnchors = overrides.Anchors ?? anchors;
+    if (!reqAnchors.length) return;
     setLoading(true);
     try {
       const res = await request(`jobs/${datasetId}/colocation`, {
-        Anchors: anchors,
-        AdditionalRTTMS: Number(rttMS),
-        MaxAdditions: Number(maxAdd),
-        PinEntries: pinEntries,
-        PinOtherDBs: pinOtherDBs,
+        Anchors: reqAnchors,
+        AdditionalRTTMS: Number(overrides.AdditionalRTTMS ?? rttMS),
+        MaxAdditions: Number(overrides.MaxAdditions ?? maxAdd),
+        PinEntries: overrides.PinEntries ?? pinEntries,
+        PinOtherDBs: overrides.PinOtherDBs ?? pinOtherDBs,
       });
       setPlan(res);
     } catch (err) {
@@ -92,6 +119,11 @@ export default function ColocationAdvisor({
     } finally {
       setLoading(false);
     }
+  }
+
+  function analyze(e) {
+    e.preventDefault();
+    runColocation();
   }
 
   const stepColumns = useMemo(
@@ -138,7 +170,7 @@ export default function ColocationAdvisor({
       },
       {
         key: "p95",
-        label: "ΔP95 (ms)",
+        label: "Genel ΔP95 (ms)",
         type: "number",
         sortValue: (s) => s.Stats.P95Change,
         render: (s) => (
@@ -147,6 +179,26 @@ export default function ColocationAdvisor({
             {ms(s.Stats.P95Change)} ms
           </strong>
         ),
+      },
+      {
+        key: "worstEp",
+        label: "En kötü uç ΔP95",
+        type: "number",
+        sortValue: (s) => s.WorstEndpointP95 ?? s.Stats.P95Change,
+        render: (s) => {
+          const val = s.WorstEndpointP95 ?? s.Stats.P95Change;
+          return (
+            <div className="row-identity">
+              <strong className={val > 10 ? "delta-pos" : ""}>
+                {val > 0 ? "+" : ""}
+                {ms(val)} ms
+              </strong>
+              {s.WorstEndpoint && (
+                <small className="muted-id">{shortEndpoint(s.WorstEndpoint)}</small>
+              )}
+            </div>
+          );
+        },
       },
       {
         key: "mean",
@@ -270,6 +322,11 @@ export default function ColocationAdvisor({
 
   const step0 = plan?.Steps?.[0];
   const rec = plan?.Steps?.[plan.RecommendedStep];
+  const hasGain = Boolean(plan && rec && plan.RecommendedStep > 0 && rec.ReductionPct > 0.05);
+  const topBlocker = plan?.Blockers?.[0];
+  const showBlockerAlert = Boolean(
+    topBlocker && topBlocker.ReductionPct > (rec?.ReductionPct || 0) + 5,
+  );
 
   return (
     <>
@@ -388,9 +445,14 @@ export default function ColocationAdvisor({
               <input
                 type="checkbox"
                 checked={pinOtherDBs}
-                onChange={(e) => setPinOtherDBs(e.target.checked)}
+                onChange={(e) => {
+                  setPinDBsTouched(true);
+                  setPinOtherDBs(e.target.checked);
+                }}
               />
-              Diğer veritabanlarını mevcut DC’de sabit tut
+              {hasDBAnchor
+                ? "Seçilmeyen diğer veritabanlarını mevcut DC’de sabit tut"
+                : "Veritabanlarını mevcut DC’de sabit tut (DB taşınamaz)"}
             </label>
             <button
               className="primary"
@@ -415,24 +477,33 @@ export default function ColocationAdvisor({
             </div>
             <button
               type="button"
-              className="primary-sm"
+              className={hasGain ? "primary-sm" : "primary-outline"}
               disabled={busy}
               onClick={() => onLaunchScenario(rec.Scenario)}
             >
-              Önerilen paketi tam simüle et →
+              {hasGain
+                ? "Önerilen paketi tam simüle et →"
+                : "Yalnız hedef senaryosunu simüle et →"}
             </button>
           </div>
 
           <div className="vs-grid">
             <div className="vs-card bad">
               <small>YALNIZ HEDEF TAŞINIRSA · ADIM #0</small>
-              <h3>+{ms(step0.Stats.P95Change)} ms P95 artışı</h3>
+              <h3>+{ms(step0.Stats.P95Change)} ms genel P95</h3>
               <p>
                 Ortalama artış: <strong>+{ms(step0.Stats.MeanDelta)} ms</strong>{" "}
                 · DC geçişi:{" "}
                 <strong>{step0.CrossDCCalls.toLocaleString("tr-TR")}</strong>{" "}
                 çağrı
               </p>
+              {step0.WorstEndpoint && (
+                <p className="muted">
+                  En çok etkilenen uç:{" "}
+                  <strong>{shortEndpoint(step0.WorstEndpoint)}</strong> (+
+                  {ms(step0.WorstEndpointP95)} ms P95)
+                </p>
+              )}
               <div className="badge-row">
                 {(step0.Moved || []).map((id) => (
                   <code key={id} className="chip">
@@ -443,23 +514,49 @@ export default function ColocationAdvisor({
             </div>
 
             <div className="vs-arrow">
-              <span className="badge state-complete">
-                -%{ms(rec.ReductionPct)} ek yük azalması
+              <span
+                className={
+                  hasGain ? "badge state-complete" : "badge status-neutral"
+                }
+              >
+                {hasGain
+                  ? `-%${ms(rec.ReductionPct)} ek yük azalması`
+                  : "Ek kazanç yok"}
               </span>
               <span className="arrow-glyph" aria-hidden="true">
                 →
               </span>
             </div>
 
-            <div className="vs-card good">
-              <small>ÖNERİLEN BİRLİKTE TAŞIMA · ADIM #{rec.Step}</small>
-              <h3>+{ms(rec.Stats.P95Change)} ms P95 artışı</h3>
+            <div className={hasGain ? "vs-card good" : "vs-card neutral"}>
+              <small>
+                {hasGain
+                  ? `ÖNERİLEN BİRLİKTE TAŞIMA · ADIM #${rec.Step}`
+                  : `MEVCUT KISITLARLA EK KAZANÇ YOK · ADIM #${rec.Step}`}
+              </small>
+              <h3>+{ms(rec.Stats.P95Change)} ms genel P95</h3>
               <p>
-                Ortalama artış: <strong>+{ms(rec.Stats.MeanDelta)} ms</strong> ·
-                DC geçişi:{" "}
-                <strong>{rec.CrossDCCalls.toLocaleString("tr-TR")}</strong>{" "}
-                çağrı
+                {hasGain ? (
+                  <>
+                    Ortalama artış: <strong>+{ms(rec.Stats.MeanDelta)} ms</strong> ·
+                    DC geçişi:{" "}
+                    <strong>{rec.CrossDCCalls.toLocaleString("tr-TR")}</strong>{" "}
+                    çağrı
+                  </>
+                ) : (
+                  <>
+                    Aktif sabitlik kısıtları altında ek bir servis taşımak{" "}
+                    DC geçiş maliyetini azaltmıyor.
+                  </>
+                )}
               </p>
+              {hasGain && rec.WorstEndpoint && (
+                <p className="muted">
+                  En çok etkilenen uç:{" "}
+                  <strong>{shortEndpoint(rec.WorstEndpoint)}</strong> (+
+                  {ms(rec.WorstEndpointP95)} ms P95)
+                </p>
+              )}
               <div className="badge-row">
                 {(rec.Moved || []).map((id) => (
                   <code key={id} className="chip">
@@ -469,6 +566,37 @@ export default function ColocationAdvisor({
               </div>
             </div>
           </div>
+
+          {showBlockerAlert && (
+            <div className="blocker-alert" role="status">
+              <div>
+                <strong>Darboğaz uyarısı:</strong>{" "}
+                <code>{short(topBlocker.Service)}</code> ({topBlocker.Reason})
+                taşınan grupla{" "}
+                <strong>
+                  {topBlocker.CrossCalls.toLocaleString("tr-TR")}
+                </strong>{" "}
+                DC-arası çağrı yapıyor. Bu düğüm de birlikte taşınırsa ek yük{" "}
+                <strong>-%{ms(topBlocker.ReductionPct)}</strong> azalır (en
+                kötü uç +{ms(topBlocker.UnlockWorstEP)} ms P95, ort. +
+                {ms(topBlocker.UnlockMean)} ms).
+              </div>
+              {topBlocker.Kind === "db" && pinOtherDBs && (
+                <button
+                  type="button"
+                  disabled={loading || busy}
+                  onClick={() => {
+                    setPinDBsTouched(true);
+                    setPinOtherDBs(false);
+                    runColocation({ PinOtherDBs: false });
+                  }}
+                >
+                  {short(topBlocker.Service)} veritabanı kilidini aç ve
+                  yeniden hesapla
+                </button>
+              )}
+            </div>
+          )}
 
           <h3>Adım adım gecikme ve DC geçiş eğrisi</h3>
           <ColocationChart

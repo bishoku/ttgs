@@ -59,3 +59,54 @@ func TestRulePrecedence(t *testing.T) {
 		t.Fatal("overlap")
 	}
 }
+
+func TestServiceRuleIncludesOutboundDBAndPrecedence(t *testing.T) {
+	r := Normalize(fixture.Make(0)) // serial-db: gateway -> orders (rpc) + 40x orders -> orders-main (db), baseline 180ms
+	d := Compile(r)
+	m := map[EdgeKey]*Edge{}
+	Catalog(m, r)
+	edges := Edges(m)
+
+	cases := []struct {
+		name  string
+		rules []Rule
+		want  int64
+	}{
+		{
+			name:  "both includes inbound rpc and outbound db",
+			rules: []Rule{{Service: "test/shop/orders", Direction: "both", AdditionalRTTMS: 3}},
+			want:  123e6,
+		},
+		{
+			name:  "outbound hits 40 db calls",
+			rules: []Rule{{Service: "test/shop/orders", Direction: "outbound", AdditionalRTTMS: 3}},
+			want:  120e6,
+		},
+		{
+			name:  "inbound hits 1 rpc call",
+			rules: []Rule{{Service: "test/shop/orders", Direction: "inbound", AdditionalRTTMS: 3}},
+			want:  3e6,
+		},
+		{
+			name: "pair rule overrides service rule on colocated db",
+			rules: []Rule{
+				{Service: "test/shop/orders", Direction: "both", AdditionalRTTMS: 3},
+				{Source: "test/shop/orders", Target: "db/test/shop//orders-main", AdditionalRTTMS: 0},
+			},
+			want: 3e6,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			compiled, err := CompileRules(Scenario{Rules: tc.rules}, edges)
+			if err != nil {
+				t.Fatalf("CompileRules: %v", err)
+			}
+			out := Simulate(r, d, compiled)
+			if got := out.Simulated.NS - out.Baseline.NS; got != tc.want {
+				t.Fatalf("delta = %d ns, want %d ns", got, tc.want)
+			}
+		})
+	}
+}

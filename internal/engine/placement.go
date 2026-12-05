@@ -23,14 +23,27 @@ type TraceCase struct {
 }
 
 type ColocationStep struct {
-	Step         int
-	Moved        []string
-	Added        []string
-	Stats        Stats
-	SlowedTraces int
-	CrossDCCalls int64
-	ReductionPct float64
-	Scenario     Scenario
+	Step             int
+	Moved            []string
+	Added            []string
+	Stats            Stats
+	WorstEndpoint    string
+	WorstEndpointP95 float64
+	SlowedTraces     int
+	CrossDCCalls     int64
+	ReductionPct     float64
+	Scenario         Scenario
+}
+
+type PinnedBlocker struct {
+	Service       string
+	Kind          string
+	Reason        string
+	CrossCalls    int64
+	UnlockP95     float64
+	UnlockMean    float64
+	UnlockWorstEP float64
+	ReductionPct  float64
 }
 
 type CandidateCoupling struct {
@@ -51,6 +64,12 @@ type ColocationPlan struct {
 	RecommendedStep int
 	Steps           []ColocationStep
 	Candidates      []CandidateCoupling
+	Blockers        []PinnedBlocker `json:",omitempty"`
+}
+
+func isSyntheticIdentity(id string) bool {
+	t := strings.TrimSpace(id)
+	return t == "" || t == "unknown" || strings.HasSuffix(t, "/unknown")
 }
 
 type compiledCase struct {
@@ -93,7 +112,10 @@ func RecommendColocation(req ColocationRequest, edges []Edge, nodes []string, ca
 	anchorSet := map[string]bool{}
 	anchors := make([]string, 0, len(req.Anchors))
 	for _, a := range req.Anchors {
-		if a == "" || !known[a] {
+		if isSyntheticIdentity(a) {
+			return ColocationPlan{}, fmt.Errorf("cannot move synthetic identity: %s", a)
+		}
+		if !known[a] {
 			return ColocationPlan{}, fmt.Errorf("unknown anchor identity: %s", a)
 		}
 		if !anchorSet[a] {
@@ -150,6 +172,11 @@ func RecommendColocation(req ColocationRequest, edges []Edge, nodes []string, ca
 	}
 
 	pinned := map[string]string{}
+	for n := range known {
+		if isSyntheticIdentity(n) && !anchorSet[n] {
+			pinned[n] = "Dış istemci / kaynağı belirsiz trafik (taşınamaz)"
+		}
+	}
 	for _, p := range req.PinnedStay {
 		if p != "" && !anchorSet[p] {
 			pinned[p] = "Kullanıcı tarafından sabit tutuldu"
@@ -200,7 +227,15 @@ func RecommendColocation(req ColocationRequest, edges []Edge, nodes []string, ca
 		}
 	}
 
-	evaluate := func(moved map[string]bool, ci bool) (Stats, int, int64, Scenario) {
+	type evalResult struct {
+		stats       Stats
+		worstEP     string
+		worstEPP95  float64
+		slowed      int
+		crossCalls  int64
+		scenario    Scenario
+	}
+	evaluate := func(moved map[string]bool, ci bool, withWorst bool) evalResult {
 		sc := buildScenario(moved, "")
 		rules, _ := CompileRules(sc, edges, nodes...)
 		samples := make([]Sample, 0, len(prepped))
@@ -243,7 +278,40 @@ func RecommendColocation(req ColocationRequest, edges []Edge, nodes []string, ca
 				W:        tc.weight,
 			})
 		}
-		return Summarize(samples, ci), slowed, crossCalls, sc
+		var worstEP string
+		var worstEPP95 float64
+		if withWorst && len(samples) > 0 {
+			byEP := map[string][]Sample{}
+			for _, sm := range samples {
+				ep := sm.Endpoint
+				if ep == "" {
+					ep = sm.Service
+				}
+				byEP[ep] = append(byEP[ep], sm)
+			}
+			ranked := Rank(byEP, false)
+			if len(ranked) > 0 {
+				best := ranked[0]
+				for _, rk := range ranked[1:] {
+					if rk.Stats.P95Change > best.Stats.P95Change+1e-9 ||
+						(math.Abs(rk.Stats.P95Change-best.Stats.P95Change) <= 1e-9 &&
+							(rk.Stats.WeightedTotal > best.Stats.WeightedTotal+1e-9 ||
+								(math.Abs(rk.Stats.WeightedTotal-best.Stats.WeightedTotal) <= 1e-9 && rk.Name < best.Name))) {
+						best = rk
+					}
+				}
+				worstEP = best.Name
+				worstEPP95 = best.Stats.P95Change
+			}
+		}
+		return evalResult{
+			stats:      Summarize(samples, ci),
+			worstEP:    worstEP,
+			worstEPP95: worstEPP95,
+			slowed:     slowed,
+			crossCalls: crossCalls,
+			scenario:   sc,
+		}
 	}
 
 	sortedKeys := func(m map[string]bool) []string {
@@ -287,7 +355,7 @@ func RecommendColocation(req ColocationRequest, edges []Edge, nodes []string, ca
 
 	var rawScores []candScore
 	for n := range known {
-		if anchorSet[n] {
+		if isSyntheticIdentity(n) || anchorSet[n] {
 			continue
 		}
 		if _, isPinned := pinned[n]; isPinned {
@@ -331,20 +399,23 @@ func RecommendColocation(req ColocationRequest, edges []Edge, nodes []string, ca
 	for _, a := range anchors {
 		moved[a] = true
 	}
-	s0, slowed0, cross0, sc0 := evaluate(moved, true)
+	e0 := evaluate(moved, true, true)
+	s0, slowed0, cross0, sc0 := e0.stats, e0.slowed, e0.crossCalls, e0.scenario
 	sc0.Name = fmt.Sprintf("Adım 0 · Yalnızca %s", shortLabel(anchors[0]))
 	if len(anchors) > 1 {
 		sc0.Name = fmt.Sprintf("Adım 0 · Yalnızca %d hedef", len(anchors))
 	}
 	steps := []ColocationStep{{
-		Step:         0,
-		Moved:        sortedKeys(moved),
-		Added:        append([]string{}, anchors...),
-		Stats:        s0,
-		SlowedTraces: slowed0,
-		CrossDCCalls: cross0,
-		ReductionPct: 0,
-		Scenario:     sc0,
+		Step:             0,
+		Moved:            sortedKeys(moved),
+		Added:            append([]string{}, anchors...),
+		Stats:            s0,
+		WorstEndpoint:    e0.worstEP,
+		WorstEndpointP95: e0.worstEPP95,
+		SlowedTraces:     slowed0,
+		CrossDCCalls:     cross0,
+		ReductionPct:     0,
+		Scenario:         sc0,
 	}}
 
 	// Compute solo coupling table for UI transparency.
@@ -357,6 +428,9 @@ func RecommendColocation(req ColocationRequest, edges []Edge, nodes []string, ca
 		})
 	}
 	for p, reason := range pinned {
+		if isSyntheticIdentity(p) {
+			continue
+		}
 		var toM, toS int64
 		for _, e := range edges {
 			if e.Source == p && moved[e.Target] || e.Target == p && moved[e.Source] {
@@ -380,7 +454,8 @@ func RecommendColocation(req ColocationRequest, edges []Edge, nodes []string, ca
 	for _, cs := range rawScores {
 		candNames = append(candNames, cs.name)
 		moved[cs.name] = true
-		soloStats, _, _, _ := evaluate(moved, false)
+		soloRes := evaluate(moved, false, false)
+		soloStats := soloRes.stats
 		delete(moved, cs.name)
 		status := "neutral"
 		note := "Tek başına taşımada belirgin kazanç yok"
@@ -419,7 +494,8 @@ func RecommendColocation(req ColocationRequest, edges []Edge, nodes []string, ca
 		var bestCross int64
 		for i, c := range remaining {
 			moved[c] = true
-			st, _, cr, _ := evaluate(moved, false)
+			res := evaluate(moved, false, false)
+			st, cr := res.stats, res.crossCalls
 			delete(moved, c)
 			better := st.WeightedTotal < bestStats.WeightedTotal-1e-9 ||
 				(math.Abs(st.WeightedTotal-bestStats.WeightedTotal) <= 1e-9 && st.WeightedTotal < currentStats.WeightedTotal-1e-9 &&
@@ -450,7 +526,8 @@ func RecommendColocation(req ColocationRequest, edges []Edge, nodes []string, ca
 					}
 					moved[u] = true
 					moved[v] = true
-					st, _, cr, _ := evaluate(moved, false)
+					res := evaluate(moved, false, false)
+					st, cr := res.stats, res.crossCalls
 					delete(moved, u)
 					delete(moved, v)
 					if st.WeightedTotal < bestStats.WeightedTotal-1e-9 ||
@@ -476,7 +553,8 @@ func RecommendColocation(req ColocationRequest, edges []Edge, nodes []string, ca
 			break
 		}
 		stepNum++
-		st, slowed, cross, sc := evaluate(moved, true)
+		res := evaluate(moved, true, true)
+		st, slowed, cross, sc := res.stats, res.slowed, res.crossCalls, res.scenario
 		labels := make([]string, len(added))
 		for i, a := range added {
 			labels[i] = shortLabel(a)
@@ -487,14 +565,16 @@ func RecommendColocation(req ColocationRequest, edges []Edge, nodes []string, ca
 			red = 100 * (s0.WeightedTotal - st.WeightedTotal) / s0.WeightedTotal
 		}
 		steps = append(steps, ColocationStep{
-			Step:         stepNum,
-			Moved:        sortedKeys(moved),
-			Added:        added,
-			Stats:        st,
-			SlowedTraces: slowed,
-			CrossDCCalls: cross,
-			ReductionPct: red,
-			Scenario:     sc,
+			Step:             stepNum,
+			Moved:            sortedKeys(moved),
+			Added:            added,
+			Stats:            st,
+			WorstEndpoint:    res.worstEP,
+			WorstEndpointP95: res.worstEPP95,
+			SlowedTraces:     slowed,
+			CrossDCCalls:     cross,
+			ReductionPct:     red,
+			Scenario:         sc,
 		})
 		currentStats = st
 	}
@@ -509,6 +589,57 @@ func RecommendColocation(req ColocationRequest, edges []Edge, nodes []string, ca
 	for _, id := range steps[recStep].Moved {
 		recSet[id] = true
 	}
+
+	recStats := steps[recStep].Stats
+	var blockers []PinnedBlocker
+	for p, reason := range pinned {
+		if isSyntheticIdentity(p) || recSet[p] {
+			continue
+		}
+		var crossCalls int64
+		for _, e := range edges {
+			if (e.Source == p && recSet[e.Target]) || (e.Target == p && recSet[e.Source]) {
+				crossCalls += e.Count
+			}
+		}
+		if crossCalls == 0 {
+			continue
+		}
+		recSet[p] = true
+		res := evaluate(recSet, false, true)
+		delete(recSet, p)
+		if res.stats.WeightedTotal < recStats.WeightedTotal-1e-6 {
+			kind := "user"
+			if strings.HasPrefix(p, "db/") {
+				kind = "db"
+			} else if entryServices[p] {
+				kind = "entry"
+			}
+			redPct := 0.0
+			if s0.WeightedTotal > 0 {
+				redPct = 100 * (s0.WeightedTotal - res.stats.WeightedTotal) / s0.WeightedTotal
+			}
+			blockers = append(blockers, PinnedBlocker{
+				Service:       p,
+				Kind:          kind,
+				Reason:        reason,
+				CrossCalls:    crossCalls,
+				UnlockP95:     res.stats.P95Change,
+				UnlockMean:    res.stats.MeanDelta,
+				UnlockWorstEP: res.worstEPP95,
+				ReductionPct:  redPct,
+			})
+		}
+	}
+	sort.Slice(blockers, func(i, j int) bool {
+		if math.Abs(blockers[i].ReductionPct-blockers[j].ReductionPct) > 1e-6 {
+			return blockers[i].ReductionPct > blockers[j].ReductionPct
+		}
+		if blockers[i].CrossCalls != blockers[j].CrossCalls {
+			return blockers[i].CrossCalls > blockers[j].CrossCalls
+		}
+		return blockers[i].Service < blockers[j].Service
+	})
 	for i := range candidates {
 		if candidates[i].Status != "anchor" && candidates[i].Status != "pinned" && recSet[candidates[i].Service] {
 			candidates[i].Status = "recommended"
@@ -548,6 +679,7 @@ func RecommendColocation(req ColocationRequest, edges []Edge, nodes []string, ca
 		RecommendedStep: recStep,
 		Steps:           steps,
 		Candidates:      candidates,
+		Blockers:        blockers,
 	}, nil
 }
 
